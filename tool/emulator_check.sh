@@ -413,45 +413,64 @@ key KEYCODE_MEDIA_PAUSE
 expect_state PAUSED "paused"
 title="$(session_title)"
 old_pid="$(app_pid)"
+# Swipe the app away in Recents. The gesture sometimes doesn't register
+# (the task stays, the service with it, and am kill never applies), so
+# check for the app's task and swipe again.
+app_task() { "$ADB" shell dumpsys activity recents | grep -q "$PKG"; }
 key KEYCODE_APP_SWITCH
 sleep 2
-"$ADB" shell input swipe 540 1300 540 150 300   # swipe the app away
-sleep 1
+for _ in $(seq 1 6); do
+  "$ADB" shell input swipe 540 1300 540 150 300   # swipe the app away
+  sleep 2
+  app_task || break   # a swipe that registers removes the task
+done
 key KEYCODE_HOME
 sleep 1
-# Not `am force-stop`: it disables the app's receivers
+# am kill only kills processes with nothing left running, so give the
+# service the swipe stopped time to disappear
 for _ in $(seq 1 10); do
-  [ -z "$(app_pid)" ] && break
-  "$ADB" shell am kill "$PKG"
+  [ "$(service_records)" = 0 ] && break
   sleep 1
 done
-if [ -z "$(app_pid)" ]; then
-  pass "process gone (was $old_pid)"
-  key KEYCODE_MEDIA_PLAY
-  if wait_state PLAYING 20; then
-    pass "MEDIA_PLAY started a new process ($(app_pid)) that plays"
-  else
-    fail "MEDIA_PLAY: no playback (state '$(session_state)', pid '$(app_pid)')"
-  fi
-  if [ "$(session_title)" = "$title" ]; then
-    pass "resumed the saved track: $title"
-  else
-    fail "resumed '$(session_title)', expected '$title'"
-  fi
-  sleep 2   # until the app's player took over the `resume` stand-in's session
-  count="$(session_count)"
-  if [ "$count" = 1 ]; then pass "one session"; else fail "$count sessions, expected 1"; fi
-  # Android sends media buttons to that session; released, they'd only
-  # reach MediaButtonReceiver, which ignores all but Play while the app runs
-  button_session="$("$ADB" shell dumpsys media_session | grep -m1 'Media button session is' | tr -d '\r')"
-  if echo "$button_session" | grep -q "$PKG/"; then
-    pass "media buttons go to the app's session"
-  else
-    fail "media buttons don't go to the app's session (${button_session# *})"
-  fi
-  key KEYCODE_MEDIA_PAUSE; expect_state PAUSED "MEDIA_PAUSE after resuming"
+if app_task; then
+  fail "swiping the app away in Recents didn't remove the task"
+elif [ "$(service_records)" != 0 ]; then
+  fail "the service still runs after the app was swiped away"
 else
-  fail "process still running after am kill"
+  # Not `am force-stop`: it disables the app's receivers
+  for _ in $(seq 1 10); do
+    [ -z "$(app_pid)" ] && break
+    "$ADB" shell am kill "$PKG"
+    sleep 1
+  done
+  if [ -z "$(app_pid)" ]; then
+    pass "process gone (was $old_pid)"
+    key KEYCODE_MEDIA_PLAY
+    if wait_state PLAYING 20; then
+      pass "MEDIA_PLAY started a new process ($(app_pid)) that plays"
+    else
+      fail "MEDIA_PLAY: no playback (state '$(session_state)', pid '$(app_pid)')"
+    fi
+    if [ "$(session_title)" = "$title" ]; then
+      pass "resumed the saved track: $title"
+    else
+      fail "resumed '$(session_title)', expected '$title'"
+    fi
+    sleep 2   # until the app's player took over the `resume` stand-in's session
+    count="$(session_count)"
+    if [ "$count" = 1 ]; then pass "one session"; else fail "$count sessions, expected 1"; fi
+    # Android sends media buttons to that session; released, they'd only
+    # reach MediaButtonReceiver, which ignores all but Play while the app runs
+    button_session="$("$ADB" shell dumpsys media_session | grep -m1 'Media button session is' | tr -d '\r')"
+    if echo "$button_session" | grep -q "$PKG/"; then
+      pass "media buttons go to the app's session"
+    else
+      fail "media buttons don't go to the app's session (${button_session# *})"
+    fi
+    key KEYCODE_MEDIA_PAUSE; expect_state PAUSED "MEDIA_PAUSE after resuming"
+  else
+    fail "process still running after am kill"
+  fi
 fi
 
 step "Errors in the log"
