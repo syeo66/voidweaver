@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart'
     show
         CacheManager,
@@ -103,9 +102,10 @@ void main() {
       final provider = ImageCacheManager.coverArtProvider(
         api,
         'al-1',
-      ) as CachedNetworkImageProvider;
+      ) as CoverArtImageProvider;
 
       expect(provider.cacheManager, same(manager));
+      expect(provider.cacheKey, api.coverArtCacheKey('al-1', size: 150));
     });
   });
 
@@ -126,7 +126,7 @@ void main() {
 
     tearDown(() => api.dispose());
 
-    Future<CachedNetworkImage> pumpCover(
+    Future<CoverArtImage> pumpCover(
       WidgetTester tester,
       Widget cover, {
       double pixelRatio = 3,
@@ -137,7 +137,7 @@ void main() {
           child: Center(child: cover),
         ),
       );
-      return tester.widget<CachedNetworkImage>(find.byType(CachedNetworkImage));
+      return tester.widget<CoverArtImage>(find.byType(CoverArtImage));
     }
 
     testWidgets('fetches the size of the given width and height', (
@@ -153,7 +153,7 @@ void main() {
         ),
       );
 
-      expect(Uri.parse(image.imageUrl).queryParameters['size'], '150');
+      expect(Uri.parse(image.url).queryParameters['size'], '150');
       expect(image.cacheKey, api.coverArtCacheKey('al-1', size: 150));
       expect(image.cacheManager, same(manager));
     });
@@ -170,7 +170,7 @@ void main() {
         ),
       );
 
-      expect(Uri.parse(image.imageUrl).queryParameters['size'], '600');
+      expect(Uri.parse(image.url).queryParameters['size'], '600');
       expect(image.cacheKey, api.coverArtCacheKey('al-1', size: 600));
     });
   });
