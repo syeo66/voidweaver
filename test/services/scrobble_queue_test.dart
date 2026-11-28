@@ -3,15 +3,124 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mockito/mockito.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:voidweaver/services/scrobble_queue.dart';
 import 'package:voidweaver/services/subsonic_api.dart';
 
 import '../test_helpers/mock_api.dart';
 import '../test_helpers/mocks.mocks.dart';
 import '../test_helpers/waiting.dart';
+
+// FakeAsync cannot advance the platform mock's asynchronous writes. The queue
+// awaits them to preserve storage ordering, so this test store completes writes
+// synchronously while keeping the in-memory store's data behavior.
+class _SynchronousPreferencesStore extends InMemorySharedPreferencesStore {
+  _SynchronousPreferencesStore.empty() : super.empty();
+
+  _SynchronousPreferencesStore.withData(super.data) : super.withData();
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) {
+    unawaited(super.setValue(valueType, key, value));
+    return SynchronousFuture(true);
+  }
+
+  @override
+  Future<bool> remove(String key) {
+    unawaited(super.remove(key));
+    return SynchronousFuture(true);
+  }
+}
+
+void _setMockPreferences(Map<String, Object> values) {
+  final prefixed = <String, Object>{
+    for (final entry in values.entries)
+      (entry.key.startsWith('flutter.') ? entry.key : 'flutter.${entry.key}'):
+          entry.value,
+  };
+  SharedPreferencesStorePlatform.instance =
+      _SynchronousPreferencesStore.withData(prefixed);
+  SharedPreferences.resetStatic();
+}
+
+class _ControlledPreferencesStore extends _SynchronousPreferencesStore {
+  _ControlledPreferencesStore.empty() : super.empty();
+
+  _ControlledPreferencesStore.withData(super.data) : super.withData();
+
+  Completer<void>? _nextSetGate;
+  Completer<void>? _setStarted;
+  Completer<void>? _activeSetGate;
+  Completer<void>? _nextProgressRemoveGate;
+  Completer<void>? _progressRemoveStarted;
+  Completer<void>? _activeProgressRemoveGate;
+  Completer<void>? _progressSet;
+
+  void blockNextSet() {
+    _nextSetGate = Completer<void>();
+    _setStarted = Completer<void>();
+  }
+
+  Future<void> get setStarted => _setStarted!.future;
+
+  void releaseSet() {
+    _activeSetGate!.complete();
+  }
+
+  void blockNextProgressRemove() {
+    _nextProgressRemoveGate = Completer<void>();
+    _progressRemoveStarted = Completer<void>();
+  }
+
+  Future<void> get progressRemoveStarted => _progressRemoveStarted!.future;
+
+  void releaseProgressRemove() {
+    _activeProgressRemoveGate!.complete();
+  }
+
+  Future<void> watchProgressSet() {
+    _progressSet = Completer<void>();
+    return _progressSet!.future;
+  }
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    final gate = _nextSetGate;
+    if (gate != null) {
+      _nextSetGate = null;
+      _activeSetGate = gate;
+      _setStarted!.complete();
+      await gate.future;
+      _activeSetGate = null;
+    }
+    final result = await super.setValue(valueType, key, value);
+    if (key.endsWith('scrobble_queue_sent') &&
+        _progressSet != null &&
+        !_progressSet!.isCompleted) {
+      _progressSet!.complete();
+    }
+    return result;
+  }
+
+  @override
+  Future<bool> remove(String key) async {
+    final gate = key.endsWith('scrobble_queue_sent')
+        ? _nextProgressRemoveGate
+        : null;
+    if (gate != null) {
+      _nextProgressRemoveGate = null;
+      _activeProgressRemoveGate = gate;
+      _progressRemoveStarted!.complete();
+      await gate.future;
+      _activeProgressRemoveGate = null;
+    }
+    return super.remove(key);
+  }
+}
 
 // In fake time: the queue's timers (100 ms between requests, the retries)
 // fire only when a test moves the clock, so no test waits real time and the
@@ -49,7 +158,7 @@ void main() {
 
     setUp(() async {
       mockApi = newMockApi();
-      SharedPreferences.setMockInitialValues({});
+      _setMockPreferences({});
       scrobbleQueue = ScrobbleQueue(mockApi);
     });
 
@@ -328,7 +437,7 @@ void main() {
     );
 
     testInFakeTime('should drop requests older than 7 days', (async) {
-      SharedPreferences.setMockInitialValues({
+      _setMockPreferences({
         'scrobble_queue': jsonEncode([
           ScrobbleRequest(
             songId: 'old',
@@ -350,7 +459,7 @@ void main() {
 
     testInFakeTime('drops only the entries it cannot read', (async) {
       final playedAt = DateTime(2026, 11, 1, 22);
-      SharedPreferences.setMockInitialValues({
+      _setMockPreferences({
         'scrobble_queue': jsonEncode([
           {'songId': 'unknown-type', 'type': 'love', 'queuedAt': 0},
           'not an object',
@@ -490,7 +599,7 @@ void main() {
             return Future.value();
           });
       final playedAt = DateTime.now();
-      SharedPreferences.setMockInitialValues({
+      _setMockPreferences({
         'scrobble_queue': jsonEncode([
           for (final id in ['song1', 'song2', 'song3', 'song4', 'song5'])
             ScrobbleRequest(
@@ -528,7 +637,7 @@ void main() {
             queuedAt: playedAt,
           ).toJson(),
       ];
-      SharedPreferences.setMockInitialValues({
+      _setMockPreferences({
         'scrobble_queue': jsonEncode(requests),
         'scrobble_queue_sent': jsonEncode({
           'first':
@@ -547,7 +656,7 @@ void main() {
       // The list was written again (a request queued) after the progress,
       // and the app was killed before the progress was removed
       final playedAt = DateTime.now();
-      SharedPreferences.setMockInitialValues({
+      _setMockPreferences({
         'scrobble_queue': jsonEncode([
           for (final id in ['song2', 'song3'])
             ScrobbleRequest(
@@ -578,7 +687,7 @@ void main() {
         playedAt: playedAt,
         queuedAt: playedAt,
       );
-      SharedPreferences.setMockInitialValues({
+      _setMockPreferences({
         'scrobble_queue': jsonEncode([request.toJson()]),
         'scrobble_queue_sent': jsonEncode({
           'first':
@@ -618,7 +727,7 @@ void main() {
         playedAt: playedAt,
         queuedAt: playedAt,
       ).toJson();
-      SharedPreferences.setMockInitialValues({
+      _setMockPreferences({
         'scrobble_queue': jsonEncode([
           submission('songA'),
           {'type': 'love'},
@@ -770,7 +879,7 @@ void main() {
         mockApi,
         clock: () => restartedAt.add(async.elapsed),
       );
-      SharedPreferences.setMockInitialValues({
+      _setMockPreferences({
         'scrobble_queue': jsonEncode([
           ScrobbleRequest(
             songId: 'skipped',
@@ -1019,6 +1128,20 @@ void main() {
       );
     });
 
+    testInFakeTime('does not enqueue after disposal', (async) {
+      awaitFake(async, scrobbleQueue.initialize());
+      scrobbleQueue.dispose();
+
+      awaitFake(
+        async,
+        scrobbleQueue.queueSubmission('late-song', playedAt: DateTime.now()),
+      );
+
+      expect(scrobbleQueue.queueSize, 0);
+      final prefs = awaitFake(async, SharedPreferences.getInstance());
+      expect(prefs.getString('scrobble_queue'), isNull);
+    });
+
     test('ScrobbleRequest serialization', () {
       final timestamp = DateTime.now();
       final request = ScrobbleRequest(
@@ -1102,6 +1225,90 @@ void main() {
       expect(scrobbleQueue.queueSize, 0);
       final prefs = awaitFake(async, SharedPreferences.getInstance());
       expect(prefs.getString('scrobble_queue'), isNull);
+    });
+
+    testInFakeTime('clear waits for an in-flight queue save', (async) {
+      final store = _ControlledPreferencesStore.empty();
+      SharedPreferencesStorePlatform.instance = store;
+      SharedPreferences.resetStatic();
+      when(mockApi.hasRejectedCredentials).thenReturn(true);
+      awaitFake(async, scrobbleQueue.initialize());
+
+      store.blockNextSet();
+      awaitFake(
+        async,
+        scrobbleQueue.queueSubmission('song1', playedAt: DateTime.now()),
+      );
+      awaitFake(async, store.setStarted);
+
+      final clearing = scrobbleQueue.clear();
+      store.releaseSet();
+      awaitFake(async, clearing);
+
+      SharedPreferences.resetStatic();
+      final prefs = awaitFake(async, SharedPreferences.getInstance());
+      expect(prefs.getString('scrobble_queue'), isNull);
+      expect(prefs.getString('scrobble_queue_sent'), isNull);
+    });
+
+    testInFakeTime('serializes a progress checkpoint after an enqueue save', (
+      async,
+    ) {
+      final now = DateTime.now();
+      final stored = [
+        ScrobbleRequest(
+          songId: 'song1',
+          type: ScrobbleType.submission,
+          playedAt: now,
+          queuedAt: now,
+        ).toJson(),
+        ScrobbleRequest(
+          songId: 'song2',
+          type: ScrobbleType.submission,
+          playedAt: now,
+          queuedAt: now,
+        ).toJson(),
+      ];
+      final store = _ControlledPreferencesStore.withData({
+        'flutter.scrobble_queue': jsonEncode(stored),
+      });
+      SharedPreferencesStorePlatform.instance = store;
+      SharedPreferences.resetStatic();
+      when(mockApi.hasRejectedCredentials).thenReturn(true);
+      awaitFake(async, scrobbleQueue.initialize());
+
+      final sending = Completer<void>();
+      final sendStarted = Completer<void>();
+      when(mockApi.scrobbleSubmission(any, playedAt: anyNamed('playedAt')))
+          .thenAnswer((invocation) {
+            final songId = invocation.positionalArguments.first as String;
+            if (songId == 'song1') {
+              sendStarted.complete();
+              return sending.future;
+            }
+            return Future<void>.value();
+          });
+      when(mockApi.hasRejectedCredentials).thenReturn(false);
+      store.blockNextProgressRemove();
+      final progressSet = store.watchProgressSet();
+
+      unawaited(scrobbleQueue.processQueue());
+      awaitFake(async, sendStarted.future);
+      awaitFake(async, scrobbleQueue.queueSubmission('song3', playedAt: now));
+      sending.complete();
+      awaitFake(async, store.progressRemoveStarted);
+      async.flushMicrotasks();
+      store.releaseProgressRemove();
+      awaitFake(async, progressSet);
+      scrobbleQueue.dispose();
+      async.flushMicrotasks();
+
+      when(mockApi.hasRejectedCredentials).thenReturn(true);
+      SharedPreferences.resetStatic();
+      final restored = ScrobbleQueue(mockApi);
+      awaitFake(async, restored.initialize());
+      expect(restored.queueSize, 2);
+      restored.dispose();
     });
 
     testInFakeTime('clear wins over a pass still in progress', (async) {
@@ -1198,7 +1405,7 @@ void main() {
 
     setUp(() {
       mockApi = newMockApi();
-      SharedPreferences.setMockInitialValues({});
+      _setMockPreferences({});
       attempts.clear();
       offline = true;
       when(mockApi.scrobbleSubmission(any, playedAt: anyNamed('playedAt')))

@@ -99,6 +99,12 @@ class ScrobbleQueue {
   // and have left [_queue]. Null while nothing is stored.
   String? _storedHead;
   int _handled = 0;
+  // SharedPreferences operations are ordered so queue snapshots, progress
+  // checkpoints and logout clears cannot overwrite one another.
+  final List<(Future<void> Function(), Completer<void>)> _storageOperations =
+      [];
+  bool _storageBusy = false;
+  SharedPreferences? _prefs;
 
   ScrobbleQueue(
     this._api, {
@@ -144,6 +150,7 @@ class ScrobbleQueue {
 
   /// Add a request to the queue (non-blocking)
   Future<void> _enqueue(ScrobbleRequest request) async {
+    if (_disposed) return;
     _queue.add(request);
     _log.fine(
       'Queued ${request.type.name} for song ${request.songId} (queue size: ${_queue.length})',
@@ -353,6 +360,7 @@ class ScrobbleQueue {
   Future<void> _loadQueue() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      _prefs = prefs;
       final queueJson = prefs.getString(_storageKey);
 
       if (queueJson != null) {
@@ -418,20 +426,22 @@ class ScrobbleQueue {
 
   /// Saves the whole queue, so the requests survive the process. Requests
   /// sent since the last save are gone from the stored list afterwards.
-  Future<void> _saveQueue() async {
+  Future<void> _saveQueue() => _inStorageOrder(_saveQueueNow);
+
+  Future<void> _saveQueueNow() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = _prefs ??= await SharedPreferences.getInstance();
       if (_queue.isEmpty) {
-        await _clearQueue();
+        await _clearQueueNow();
         return;
       }
       // What is stored is worked out right before the write, so it always
-      // describes what the write puts there
+      // describes what the write puts there.
       final requests = [for (final request in _queue) request.toJson()];
       _storedHead = _keyOf(requests.first);
       _handled = 0;
       await prefs.setString(_storageKey, json.encode(requests));
-      // Belonged to the list before
+      // Belonged to the list before.
       await prefs.remove(_progressKey);
     } catch (e) {
       _log.warning('Error saving scrobble queue', e);
@@ -445,35 +455,64 @@ class ScrobbleQueue {
   /// again after each request would make a backlog of thousands of requests
   /// (a week offline) rewrite it that many times. The list itself is written
   /// again once the pass is over ([_saveQueue]) and when a request is added.
-  Future<void> _saveProgress() async {
+  Future<void> _saveProgress() => _inStorageOrder(_saveProgressNow);
+
+  Future<void> _saveProgressNow() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
       final head = _storedHead;
+      final handled = _handled;
       if (head == null) {
-        // Nothing stored yet (the first save is still on its way)
-        await _saveQueue();
+        // Already inside the storage chain: do not enqueue and await again.
+        await _saveQueueNow();
         return;
       }
+      final prefs = _prefs ??= await SharedPreferences.getInstance();
       await prefs.setString(
         _progressKey,
-        json.encode({'first': head, 'handled': _handled}),
+        json.encode({'first': head, 'handled': handled}),
       );
     } catch (e) {
       _log.warning('Error saving scrobble queue progress', e);
     }
   }
 
-  /// Clear queue from persistent storage
-  Future<void> _clearQueue() async {
+  /// Clear queue from persistent storage.
+  Future<void> _clearQueue() => _inStorageOrder(_clearQueueNow);
+
+  Future<void> _clearQueueNow() async {
     _storedHead = null;
     _handled = 0;
     try {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = _prefs ??= await SharedPreferences.getInstance();
       await prefs.remove(_storageKey);
       await prefs.remove(_progressKey);
     } catch (e) {
       _log.warning('Error clearing scrobble queue', e);
     }
+  }
+
+  Future<void> _inStorageOrder(Future<void> Function() operation) {
+    final completer = Completer<void>();
+    _storageOperations.add((operation, completer));
+    if (!_storageBusy) {
+      _storageBusy = true;
+      unawaited(_drainStorage());
+    }
+    return completer.future;
+  }
+
+  Future<void> _drainStorage() async {
+    while (_storageOperations.isNotEmpty) {
+      final (operation, completer) = _storageOperations.removeAt(0);
+      try {
+        await operation();
+        completer.complete();
+      } catch (e) {
+        _log.warning('Unexpected scrobble storage error', e);
+        completer.complete();
+      }
+    }
+    _storageBusy = false;
   }
 
   /// Get current queue size
