@@ -1,5 +1,10 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show SynchronousFuture;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_cache_manager/flutter_cache_manager.dart'
     show
         CacheManager,
@@ -7,6 +12,7 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart'
         FileService,
         FileSystem,
         FileServiceResponse,
+        IOFileSystem,
         NonStoringObjectProvider;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -29,6 +35,46 @@ class _OfflineFileService extends FileService {
 class _NoFileSystem implements FileSystem {
   @override
   Future<Never> createFile(String name) => Future.error(StateError(name));
+}
+
+/// A cache manager whose every cover fails at once
+class _FailingManager extends Fake implements CacheManager {
+  @override
+  Future<Never> getSingleFile(
+    String url, {
+    String? key,
+    Map<String, String>? headers,
+  }) => Future.error(const SocketException('offline'));
+}
+
+/// Serves [bytes] for every URL
+class _BytesFileService extends FileService {
+  _BytesFileService(this.bytes);
+
+  final List<int> bytes;
+
+  @override
+  Future<FileServiceResponse> get(String url, {Map<String, String>? headers}) =>
+      Future.value(_BytesResponse(bytes));
+}
+
+class _BytesResponse implements FileServiceResponse {
+  _BytesResponse(this.bytes);
+
+  final List<int> bytes;
+
+  @override
+  Stream<List<int>> get content => Stream.value(bytes);
+  @override
+  int? get contentLength => bytes.length;
+  @override
+  int get statusCode => 200;
+  @override
+  DateTime get validTill => DateTime.now().add(const Duration(days: 1));
+  @override
+  String? get eTag => null;
+  @override
+  String get fileExtension => '.png';
 }
 
 CacheManager _offlineManager() => CacheManager(
@@ -87,6 +133,67 @@ void main() {
 
       expect(one.coverArtCache, same(one.coverArtCache));
       expect(one.coverArtCache, isNot(same(other.coverArtCache)));
+    });
+
+    testWidgets('a cover is decoded at the size asked for, but not enlarged', (
+      tester,
+    ) async {
+      final dir = Directory.systemTemp.createTempSync();
+      addTearDown(() => dir.deleteSync(recursive: true));
+      // The file system of the cache manager asks for the temporary directory
+      const channel = MethodChannel('plugins.flutter.io/path_provider');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (call) async => dir.path,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      // Made where real file operations run: its file system starts at once.
+      // It serves a 2x2 PNG.
+      final manager = (await tester.runAsync(
+        () async => CacheManager(
+          Config(
+            'test',
+            repo: NonStoringObjectProvider(),
+            fileSystem: IOFileSystem('covers'),
+            fileService: _BytesFileService(
+              base64Decode(
+                'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNIM54JRAwQCgAg'
+                'ugTJFh6ueAAAAABJRU5ErkJggg==',
+              ),
+            ),
+          ),
+        ),
+      ))!;
+
+      Future<ui.Image> decode(int width, int height) {
+        final provider = CoverArtImageProvider(
+          'https://music.example.com/cover',
+          cacheKey: 'k$width',
+          cacheManager: manager,
+          decodeWidth: width,
+          decodeHeight: height,
+        );
+        final done = Completer<ui.Image>();
+        final stream = provider.resolve(ImageConfiguration.empty);
+        late ImageStreamListener listener;
+        listener = ImageStreamListener((info, _) {
+          stream.removeListener(listener);
+          done.complete(info.image);
+        });
+        stream.addListener(listener);
+        return done.future;
+      }
+
+      final enlarged = (await tester.runAsync(() => decode(300, 300)))!;
+      final shrunk = (await tester.runAsync(() => decode(1, 1)))!;
+
+      expect([enlarged.width, enlarged.height], [2, 2]);
+      expect([shrunk.width, shrunk.height], [1, 1]);
     });
 
     test('cover art providers use it', () {
@@ -172,6 +279,89 @@ void main() {
 
       expect(Uri.parse(image.url).queryParameters['size'], '600');
       expect(image.cacheKey, api.coverArtCacheKey('al-1', size: 600));
+    });
+
+    group('a cover Flutter\'s image cache holds', () {
+      const placeholderKey = Key('placeholder');
+      const errorKey = Key('error');
+
+      // A 2x2 PNG
+      final png = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNIM54JRAwQCgAg'
+        'ugTJFh6ueAAAAABJRU5ErkJggg==',
+      );
+
+      Widget cover() => ImageCacheManager.buildCoverArt(
+        api: api,
+        coverArtId: 'al-1',
+        width: 50,
+        height: 50,
+        placeholder: (context, url) => const SizedBox(key: placeholderKey),
+        errorWidget: (context, url, error) => const SizedBox(key: errorKey),
+      );
+
+      /// What [cover] asks the image cache for, at a pixel ratio of 3
+      CoverArtImageProvider coverProvider() => CoverArtImageProvider(
+        api.getCoverArtUrl('al-1', size: 150),
+        cacheKey: api.coverArtCacheKey('al-1', size: 150),
+        cacheManager: manager,
+        decodeWidth: 150,
+        decodeHeight: 150,
+      );
+
+      tearDown(() => PaintingBinding.instance.imageCache.clear());
+
+      testWidgets('shows on the first frame, without the placeholder', (
+        tester,
+      ) async {
+        final decoded = (await tester.runAsync(
+          () async => (await (await ui.instantiateImageCodec(
+            png,
+          )).getNextFrame()).image,
+        ))!;
+        PaintingBinding.instance.imageCache.putIfAbsent(
+          coverProvider(),
+          () => OneFrameImageStreamCompleter(
+            SynchronousFuture(ImageInfo(image: decoded)),
+          ),
+        );
+
+        await pumpCover(tester, cover());
+        expect(find.byKey(placeholderKey), findsNothing);
+        expect(find.byKey(errorKey), findsNothing);
+        expect(find.byType(RawImage), findsOneWidget);
+        // No fade-in for a cover that was there at once
+        expect(find.byType(Opacity), findsNothing);
+      });
+
+      testWidgets('shows the placeholder while a cover loads, then the error '
+          'when it fails', (tester) async {
+        final failing = SubsonicApi(
+          serverUrl: 'https://music.example.com',
+          username: 'testuser',
+          password: 'testpass',
+          coverArtCache: _FailingManager(),
+        );
+        addTearDown(failing.dispose);
+        await pumpCover(
+          tester,
+          ImageCacheManager.buildCoverArt(
+            api: failing,
+            coverArtId: 'al-1',
+            width: 50,
+            height: 50,
+            placeholder: (context, url) => const SizedBox(key: placeholderKey),
+            errorWidget: (context, url, error) => const SizedBox(key: errorKey),
+          ),
+        );
+
+        expect(find.byKey(placeholderKey), findsOneWidget);
+
+        await tester.pump();
+
+        expect(find.byKey(placeholderKey), findsNothing);
+        expect(find.byKey(errorKey), findsOneWidget);
+      });
     });
   });
 

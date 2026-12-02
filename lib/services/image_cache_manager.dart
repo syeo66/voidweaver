@@ -1,7 +1,7 @@
-import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -103,7 +103,8 @@ class ImageCacheManager {
       api.getCoverArtUrl(coverArtId, size: size),
       cacheKey: api.coverArtCacheKey(coverArtId, size: size),
       cacheManager: api.coverArtCache,
-      decodeSize: size,
+      decodeWidth: size,
+      decodeHeight: size,
     );
   }
 
@@ -213,81 +214,34 @@ class CoverArtImage extends StatefulWidget {
 }
 
 class _CoverArtImageState extends State<CoverArtImage> {
-  FileImage? _image;
-  Object? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void didUpdateWidget(covariant CoverArtImage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.url != widget.url ||
-        oldWidget.cacheKey != widget.cacheKey ||
-        !identical(oldWidget.cacheManager, widget.cacheManager)) {
-      _image = null;
-      _error = null;
-      _load();
-    }
-  }
-
-  void _load() {
-    unawaited(_loadImage());
-  }
-
-  Future<void> _loadImage() async {
-    try {
-      await for (final response in widget.cacheManager.getFileStream(
-        widget.url,
-        key: widget.cacheKey,
-      )) {
-        if (response is FileInfo) {
-          if (mounted) setState(() => _image = FileImage(response.file));
-          return;
-        }
-      }
-      // The stream ended without a file
-      if (mounted) {
-        setState(() => _error ??= StateError('Cover art stream ended early'));
-      }
-    } catch (e) {
-      if (mounted) setState(() => _error = e);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final image = _image;
-    if (image == null) {
-      if (_error != null) {
-        final errorWidget = widget.errorWidget;
-        return errorWidget != null
-            ? errorWidget(context, widget.url, _error)
-            : ImageCacheManager._buildErrorWidget(context, widget.url, _error);
-      }
-      final placeholder = widget.placeholder;
-      return placeholder != null
-          ? placeholder(context, widget.url)
-          : ImageCacheManager._buildPlaceholder(context);
-    }
+    // Through an ImageProvider, so a cover Flutter's image cache already holds
+    // is there on the first frame, without a flash of the placeholder
     return Image(
-      image: ResizeImage(
-        image,
-        width: widget.memCacheWidth,
-        height: widget.memCacheHeight,
-        allowUpscaling: false,
+      image: CoverArtImageProvider(
+        widget.url,
+        cacheKey: widget.cacheKey,
+        cacheManager: widget.cacheManager,
+        decodeWidth: widget.memCacheWidth,
+        decodeHeight: widget.memCacheHeight,
       ),
       width: widget.width,
       height: widget.height,
       fit: widget.fit,
       frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
         if (wasSynchronouslyLoaded) return child;
-        return AnimatedOpacity(
-          opacity: frame == null ? 0 : 1,
+        if (frame == null) {
+          final placeholder = widget.placeholder;
+          return placeholder != null
+              ? placeholder(context, widget.url)
+              : ImageCacheManager._buildPlaceholder(context);
+        }
+        return TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0, end: 1),
           duration: widget.fadeInDuration,
+          builder: (context, opacity, child) =>
+              Opacity(opacity: opacity, child: child),
           child: child,
         );
       },
@@ -301,25 +255,30 @@ class _CoverArtImageState extends State<CoverArtImage> {
   }
 }
 
-/// The image provider behind [ImageCacheManager.coverArtProvider]: fetches
-/// the file through the login's [CacheManager] and decodes it square, at
-/// [decodeSize] pixels at most.
+/// The image provider behind [CoverArtImage] and
+/// [ImageCacheManager.coverArtProvider]: fetches the file through the login's
+/// [CacheManager] and decodes it at [decodeWidth] x [decodeHeight] pixels at
+/// most (the file's own size where null).
 class CoverArtImageProvider extends ImageProvider<CoverArtImageProvider> {
   CoverArtImageProvider(
     this.url, {
     required this.cacheKey,
     required this.cacheManager,
-    required this.decodeSize,
+    this.decodeWidth,
+    this.decodeHeight,
   });
 
+  /// Where the cover is fetched from. Not part of the provider's identity: a
+  /// URL carries a fresh auth token every time, so [cacheKey] stands for it.
   final String url;
   final String cacheKey;
   final CacheManager cacheManager;
-  final int decodeSize;
+  final int? decodeWidth;
+  final int? decodeHeight;
 
   @override
   Future<CoverArtImageProvider> obtainKey(ImageConfiguration configuration) {
-    return Future<CoverArtImageProvider>.value(this);
+    return SynchronousFuture<CoverArtImageProvider>(this);
   }
 
   @override
@@ -327,34 +286,54 @@ class CoverArtImageProvider extends ImageProvider<CoverArtImageProvider> {
     CoverArtImageProvider key,
     ImageDecoderCallback decode,
   ) {
-    return MultiFrameImageStreamCompleter(codec: _load(key), scale: 1.0);
+    return MultiFrameImageStreamCompleter(
+      codec: _load(key, decode),
+      scale: 1.0,
+      debugLabel: key.cacheKey,
+    );
   }
 
-  Future<ui.Codec> _load(CoverArtImageProvider key) async {
+  Future<ui.Codec> _load(
+    CoverArtImageProvider key,
+    ImageDecoderCallback decode,
+  ) async {
     final file = await key.cacheManager.getSingleFile(
       key.url,
       key: key.cacheKey,
     );
-    final bytes = await file.readAsBytes();
-    return ui.instantiateImageCodec(
-      bytes,
-      targetWidth: key.decodeSize,
-      targetHeight: key.decodeSize,
+    final buffer = await ui.ImmutableBuffer.fromUint8List(
+      await file.readAsBytes(),
+    );
+    return decode(
+      buffer,
+      getTargetSize: (intrinsicWidth, intrinsicHeight) => ui.TargetImageSize(
+        width: _limited(key.decodeWidth, intrinsicWidth),
+        height: _limited(key.decodeHeight, intrinsicHeight),
+      ),
     );
   }
+
+  /// [target], but never more than the image's own [intrinsic] pixels
+  static int? _limited(int? target, int intrinsic) =>
+      target == null ? null : math.min(target, intrinsic);
 
   @override
   bool operator ==(Object other) =>
       other is CoverArtImageProvider &&
-      other.url == url &&
       other.cacheKey == cacheKey &&
-      other.decodeSize == decodeSize &&
+      other.decodeWidth == decodeWidth &&
+      other.decodeHeight == decodeHeight &&
       identical(other.cacheManager, cacheManager);
 
   @override
-  int get hashCode =>
-      Object.hash(url, cacheKey, decodeSize, identityHashCode(cacheManager));
+  int get hashCode => Object.hash(
+    cacheKey,
+    decodeWidth,
+    decodeHeight,
+    identityHashCode(cacheManager),
+  );
 
   @override
-  String toString() => 'CoverArtImageProvider("$cacheKey", ${decodeSize}px)';
+  String toString() =>
+      'CoverArtImageProvider("$cacheKey", ${decodeWidth}x$decodeHeight px)';
 }
