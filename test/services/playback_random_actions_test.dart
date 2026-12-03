@@ -198,6 +198,9 @@ class _Run {
   // playing: a track of the queue that can't load, a load error, a start
   // that failed
   var disturbed = false;
+  // Album presses whose playAlbum() hasn't completed yet: the service
+  // fetches the songs before it replaces the queue
+  var albumStarts = 0;
   // The last time a skip press was surely let through by the debounce, and
   // the last time one may have been; the service's _lastSkipTime is between
   DateTime? lastSkipSure;
@@ -652,7 +655,9 @@ class _Run {
         player.currentIndex == service.currentIndex;
     if (service.pendingPlayerOps == 0 && onCurrentTrack) {
       log.add('  (the queue ended: the service pauses)');
-      intent = _Intent.pause;
+      // An album pressed before the end arrived replaces the queue after
+      // the rewind, once its songs are fetched: the presses since then hold
+      if (albumStarts == 0) intent = _Intent.pause;
       rewound = service.currentSong?.id;
     } else if (intent == _Intent.play) {
       intent = _Intent.unknown;
@@ -695,18 +700,21 @@ class _Run {
     String name,
     Future<void> Function() action, {
     bool mayFail = false,
+    void Function()? whenDone,
   }) {
     log.add(name);
     unawaited(
-      action().catchError((Object e) {
-        log.add('  -> $name threw: $e');
-        if (mayFail) {
-          _report();
-          disturbed = true;
-        } else {
-          problems.add('$name threw $e');
-        }
-      }),
+      action()
+          .catchError((Object e) {
+            log.add('  -> $name threw: $e');
+            if (mayFail) {
+              _report();
+              disturbed = true;
+            } else {
+              problems.add('$name threw $e');
+            }
+          })
+          .whenComplete(() => whenDone?.call()),
     );
   }
 
@@ -781,10 +789,12 @@ class _Run {
         songs: [for (var i = 0; i < count; i++) _song('$id-s$i')],
       );
       _setIntent(_Intent.play, queue: album.songs);
+      albumStarts++;
       _press(
         'playAlbum($id, $count songs)',
         () => service.playAlbum(album),
         mayFail: true,
+        whenDone: () => albumStarts--,
       );
     } else if (roll < 68) {
       if (_ready && player.playing && _canEnd) {
@@ -915,6 +925,9 @@ class _Run {
     }
     if (service.startsInProgress != 0) {
       problem('${service.startsInProgress} starts still in progress');
+    }
+    if (albumStarts != 0) {
+      problem('$albumStarts playAlbum() calls still in progress');
     }
     if (service.playbackState == PlaybackState.loading) {
       problem('stuck at loading');

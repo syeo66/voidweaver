@@ -1,0 +1,42 @@
+name: Set up Gradle
+description: >-
+  Restores Gradle User Home (wrapper, dependencies) from the GitHub Actions
+  cache, and lets Gradle wait longer for a repository that rate-limits it.
+
+inputs:
+  save-cache:
+    description: >-
+      Whether the job saves the cache entry when there is none for its key
+      yet (on the default branch only). Off for jobs that don't build the
+      app: the entry is shared, and theirs would lack the app's dependencies.
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+  # The basic provider: the default one is proprietary. It keys the entry on
+  # the Gradle build files alone and never updates an existing one, so the
+  # first job to save it decides what every job restores.
+  - name: Setup Gradle
+    uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+    with:
+      cache-provider: basic
+      # The action's own default (a schedule event has no repository), and
+      # the input
+      cache-read-only: ${{ inputs.save-cache != 'true' || (github.event.repository != null && github.ref_name != github.event.repository.default_branch) }}
+
+  # Maven Central sometimes answers HTTP 429 (Too Many Requests) to the
+  # runners for a minute or more. Gradle retries a 429 from a repository, but
+  # by default only twice, after 1 and 2 s, and then stops asking that
+  # repository for the rest of the build. This retries five times, after 2
+  # to 32 s. Internal Gradle properties
+  # (ErrorHandlingModuleComponentRepository): if a Gradle update renames
+  # them, they are ignored, and the defaults apply again.
+  - name: Retry downloads longer
+    shell: bash
+    run: |
+      mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
+      cat >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties" <<'EOF'
+      systemProp.org.gradle.internal.repository.max.tentatives=6
+      systemProp.org.gradle.internal.repository.initial.backoff=2000
+      EOF

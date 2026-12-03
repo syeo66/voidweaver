@@ -609,6 +609,38 @@ void main() {
       expect(player.loadedSources, [urlFor('s1')]);
     });
 
+    test('an album started as the last track ends plays', () async {
+      await service.playAlbum(albumOf(1));
+      await settle();
+      clearInteractions(mockApi);
+      final fetched = Completer<Album>();
+      when(mockApi.getAlbum('next')).thenAnswer((_) => fetched.future);
+
+      // The end of s1 arrives while the album's songs are being fetched:
+      // the service rewinds s1 and pauses first, then the album takes over
+      final starting = service.playAlbum(
+        Album(id: 'next', name: 'Next', artist: 'Artist', songs: []),
+      );
+      player.simulateCompletion();
+      await until(
+        () => service.playbackState == PlaybackState.paused,
+        'the pause at the end of the queue',
+      );
+      fetched.complete(album([song('n1'), song('n2')]));
+      await starting;
+      await settle();
+
+      verify(mockApi.scrobbleSubmission('s1', playedAt: anyNamed('playedAt')))
+          .called(1);
+      verify(mockApi.scrobbleNowPlaying('n1', startedAt: anyNamed('startedAt')))
+          .called(1);
+      expect(service.currentSong?.id, 'n1');
+      expect(player.sequenceSources, [urlFor('n1'), urlFor('n2')]);
+      expect(player.currentIndex, 0);
+      expect(player.playing, isTrue);
+      expect(service.playbackState, PlaybackState.playing);
+    });
+
     test('does not cut a track short near its end', () async {
       await service.playAlbum(albumOf(3));
 

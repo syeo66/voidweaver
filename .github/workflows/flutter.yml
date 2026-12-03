@@ -69,12 +69,13 @@ jobs:
     - name: Set up Flutter
       uses: ./.github/actions/setup-flutter
 
-    # Gradle User Home (wrapper, dependencies). The basic provider: the
-    # default one is proprietary.
-    - name: Setup Gradle
-      uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+    # Gradle User Home (wrapper, dependencies). Restores the entry the app's
+    # build saved, but doesn't save one: it would lack the app's dependencies
+    # (see the action)
+    - name: Set up Gradle
+      uses: ./.github/actions/setup-gradle
       with:
-        cache-provider: basic
+        save-cache: 'false'
 
     # Generates the Gradle wrapper (gradlew isn't in the repository) without
     # building the app
@@ -106,12 +107,9 @@ jobs:
     - name: Set up Flutter
       uses: ./.github/actions/setup-flutter
 
-    # Gradle User Home (wrapper, dependencies). The basic provider: the
-    # default one is proprietary.
-    - name: Setup Gradle
-      uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
-      with:
-        cache-provider: basic
+    # Gradle User Home (wrapper, dependencies), see the action
+    - name: Set up Gradle
+      uses: ./.github/actions/setup-gradle
 
     # The release key, if the repository has it. Without it (forks, or not set
     # up yet) the APK is signed with the debug key, which the release job

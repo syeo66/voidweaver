@@ -93,12 +93,9 @@ jobs:
     - name: Set up Flutter
       uses: ./.github/actions/setup-flutter
 
-    # Gradle User Home (wrapper, dependencies). The basic provider: the
-    # default one is proprietary.
-    - name: Setup Gradle
-      uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
-      with:
-        cache-provider: basic
+    # Gradle User Home (wrapper, dependencies), see the action
+    - name: Set up Gradle
+      uses: ./.github/actions/setup-gradle
 
     # The NDK version the app's build.gradle.kts asks for (ndkVersion), which
     # the runner image doesn't have. If an image ever ships it, its directory
@@ -205,10 +202,8 @@ jobs:
     - name: Set up Flutter
       uses: ./.github/actions/setup-flutter
 
-    - name: Setup Gradle
-      uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
-      with:
-        cache-provider: basic
+    - name: Set up Gradle
+      uses: ./.github/actions/setup-gradle
 
     - name: Read the NDK version
       id: ndk

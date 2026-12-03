@@ -2,10 +2,11 @@ version: 2
 updates:
   # Keeps the SHAs the workflow's actions are pinned to current
   - package-ecosystem: github-actions
-    # The workflows, and the composite action they share
+    # The workflows, and the composite actions they share
     directories:
       - /
       - /.github/actions/setup-flutter
+      - /.github/actions/setup-gradle
     schedule:
       interval: weekly
     groups:
