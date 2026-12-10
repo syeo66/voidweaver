@@ -10,6 +10,7 @@ import '../services/network_errors.dart';
 import '../utils/format.dart';
 import '../widgets/artist_albums_view.dart';
 import '../widgets/list_scrollbar.dart';
+import '../widgets/retry_message.dart';
 
 class ArtistScreen extends StatefulWidget {
   const ArtistScreen({super.key});
@@ -85,26 +86,7 @@ class _ArtistScreenState extends State<ArtistScreen> {
     }
 
     if (_errorMessage != null) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.error_outline,
-              size: 64,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              _errorMessage!,
-              style: Theme.of(context).textTheme.bodyLarge,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            ElevatedButton(onPressed: _loadArtists, child: const Text('Retry')),
-          ],
-        ),
-      );
+      return RetryMessage(message: _errorMessage!, onRetry: _loadArtists);
     }
 
     return _buildArtistList();

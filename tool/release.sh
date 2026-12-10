@@ -204,8 +204,9 @@ fi
   { echo "The checks changed files, not releasing:" >&2; git status --short >&2; exit 1; }
 
 sed -i.bak "s/^version: *[^+ ]*/version: $new/" pubspec.yaml && rm pubspec.yaml.bak
-# The notes move under the new version, in the release commit
-[ -z "$notes" ] || tool/changelog.sh release "$new"
+# The notes move under the new version, in the release commit; without
+# notes the section says there is nothing to notice
+tool/changelog.sh release "$new"
 git commit -q -am "release v$new"
 git tag "v$new"
 echo "Committed and tagged v$new."

@@ -145,7 +145,6 @@ class _StaticAlbumArt extends StatefulWidget {
 class _StaticAlbumArtState extends State<_StaticAlbumArt> {
   Song? _currentSong;
   String? _currentCoverArt;
-  Widget? _cachedImageWidget;
 
   @override
   void initState() {
@@ -162,11 +161,7 @@ class _StaticAlbumArtState extends State<_StaticAlbumArt> {
   }
 
   void _updateCoverArt() {
-    final newCoverArt = _currentSong?.coverArt;
-    if (newCoverArt != _currentCoverArt) {
-      _currentCoverArt = newCoverArt;
-      _cachedImageWidget = null; // Clear cache when the cover changes
-    }
+    _currentCoverArt = _currentSong?.coverArt;
   }
 
   void _onPlayerServiceChanged() {
@@ -209,7 +204,7 @@ class _StaticAlbumArtState extends State<_StaticAlbumArt> {
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
       ),
       child: _currentCoverArt != null
-          ? _buildCachedImage()
+          ? _buildCoverImage()
           : Icon(
               Icons.music_note,
               size: 64,
@@ -218,12 +213,8 @@ class _StaticAlbumArtState extends State<_StaticAlbumArt> {
     );
   }
 
-  Widget _buildCachedImage() {
-    if (_cachedImageWidget != null) {
-      return _cachedImageWidget!;
-    }
-
-    _cachedImageWidget = ClipRRect(
+  Widget _buildCoverImage() {
+    return ClipRRect(
       borderRadius: BorderRadius.circular(12),
       child: ImageCacheManager.buildCoverArt(
         api: widget.api,
@@ -241,8 +232,6 @@ class _StaticAlbumArtState extends State<_StaticAlbumArt> {
         ),
       ),
     );
-
-    return _cachedImageWidget!;
   }
 }
 

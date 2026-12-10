@@ -72,6 +72,35 @@ void main() {
     player = _FakePlayer();
   });
 
+  testWidgets('a failed search says so, and Retry searches again', (
+    tester,
+  ) async {
+    var fail = true;
+    when(mockApi.search(any)).thenAnswer((_) async {
+      if (fail) throw const SubsonicException(0, 'busy');
+      return resultWithArtists(1);
+    });
+    await tester.pumpWidget(screen());
+
+    await tester.enterText(find.byType(TextField), 'abc');
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+
+    expect(
+      find.text('Search failed: The server reported an error: busy'),
+      findsOneWidget,
+    );
+    expect(find.text('Artist 0'), findsNothing);
+
+    fail = false;
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Retry'), findsNothing);
+    expect(find.text('Artist 0'), findsOneWidget);
+  });
+
   testWidgets('searches once typing pauses', (tester) async {
     when(mockApi.search(any)).thenAnswer((_) async => resultWithArtists(1));
     await tester.pumpWidget(screen());

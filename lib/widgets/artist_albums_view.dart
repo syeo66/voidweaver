@@ -7,6 +7,7 @@ import '../services/app_state.dart';
 import '../services/network_errors.dart';
 import '../services/subsonic_api.dart';
 import 'album_tile.dart';
+import 'retry_message.dart';
 
 /// The albums of [artist] in a grid, loaded when shown; tapping one plays
 /// it. A response arriving after the view is gone is dropped, so give it a
@@ -65,22 +66,7 @@ class _ArtistAlbumsViewState extends State<ArtistAlbumsView> {
     final mutedColor = Theme.of(context).colorScheme.onSurfaceVariant;
 
     if (_errorMessage != null) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.error_outline, size: 64, color: mutedColor),
-            const SizedBox(height: 16),
-            Text(
-              _errorMessage!,
-              style: Theme.of(context).textTheme.bodyLarge,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            ElevatedButton(onPressed: _load, child: const Text('Retry')),
-          ],
-        ),
-      );
+      return RetryMessage(message: _errorMessage!, onRetry: _load);
     }
 
     if (_isLoading) {

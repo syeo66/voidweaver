@@ -1,3 +1,5 @@
+import 'package:flutter_cache_manager/flutter_cache_manager.dart'
+    show CacheManager;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mockito/mockito.dart';
@@ -44,6 +46,21 @@ class _FakeAppState extends AppState {
 
   @override
   Future<void> clearConfiguration() async => loggedOut = true;
+}
+
+/// A cover art cache that fails every download, and counts them by key
+class _CountingCovers extends Fake implements CacheManager {
+  final fetched = <String>[];
+
+  @override
+  Future<Never> getSingleFile(
+    String url, {
+    String? key,
+    Map<String, String>? headers,
+  }) {
+    fetched.add(key!);
+    return Future.error(Exception('offline'));
+  }
 }
 
 /// Sets the screen to a phone's size (Pixel 8) in [orientation].
@@ -206,6 +223,64 @@ void main() {
       });
     });
   }
+
+  testWidgets('Now Playing keeps its cover while the album plays on', (
+    tester,
+  ) async {
+    final covers = _CountingCovers();
+    when(mockApi.coverArtCache).thenReturn(covers);
+    when(mockApi.getCoverArtUrl(any, size: anyNamed('size')))
+        .thenReturn('https://music.test/cover');
+    when(mockApi.coverArtCacheKey(any, size: anyNamed('size'))).thenAnswer(
+      (invocation) =>
+          '${invocation.positionalArguments.first}@${invocation.namedArguments[#size]}',
+    );
+    Song withCover(String id, String cover) => Song(
+      id: id,
+      title: 'Title $id',
+      artist: 'Artist',
+      album: 'Album',
+      duration: 180,
+      coverArt: cover,
+      replayGainTrackGain: -6.0,
+    );
+    final covered = Album(
+      id: 'covered',
+      name: 'Covered',
+      artist: 'Album Artist',
+      songs: [
+        withCover('c1', 'cover-a'),
+        withCover('c2', 'cover-a'),
+        withCover('c3', 'cover-b'),
+      ],
+    );
+    // The size of the large cover; the playlist's are smaller
+    int largeFetches(String cover) =>
+        covers.fetched.where((key) => key.startsWith('$cover@6')).length;
+    _setOrientation(tester, Orientation.portrait);
+    await pumpHome(tester);
+    await tester.runAsync(() => service.playAlbum(covered));
+    await tester.pump();
+    await openNowPlaying(tester);
+    expect(largeFetches('cover-a'), 1);
+
+    // Same cover: no new request, and the placeholder doesn't come back
+    await tester.runAsync(() => service.next());
+    await tester.pumpAndSettle();
+    expect(service.currentSong?.id, 'c2');
+    expect(largeFetches('cover-a'), 1);
+    expect(largeFetches('cover-b'), 0);
+
+    // Another cover is loaded. Skips closer than the debounce are dropped.
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 150)),
+    );
+    await tester.runAsync(() => service.next());
+    await tester.pumpAndSettle();
+    expect(service.currentSong?.id, 'c3');
+    expect(largeFetches('cover-b'), 1);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('a tablet in landscape has room for the playlist label', (
     tester,

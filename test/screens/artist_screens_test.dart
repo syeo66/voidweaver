@@ -196,6 +196,31 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('shows why the albums failed, and loads them again on Retry', (
+      tester,
+    ) async {
+      var fail = true;
+      when(mockApi.getArtistAlbums('a')).thenAnswer((_) async {
+        if (fail) throw Exception('offline');
+        return albums('A', 1);
+      });
+      await tester.pumpWidget(
+        app(ArtistDetailScreen(artist: artistA), api: mockApi),
+      );
+      await tester.pump();
+
+      expect(find.textContaining('Failed to load albums'), findsOneWidget);
+      expect(find.text('A album 0'), findsNothing);
+
+      fail = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Retry'), findsNothing);
+      expect(find.text('A album 0'), findsOneWidget);
+    });
+
     testWidgets('shows no spinner without an API', (tester) async {
       await tester.pumpWidget(app(ArtistDetailScreen(artist: artistA)));
       await tester.pump();

@@ -8,6 +8,7 @@ import '../services/image_cache_manager.dart';
 import '../services/subsonic_api.dart';
 import 'artist_detail_screen.dart';
 import '../widgets/album_tile.dart';
+import '../widgets/retry_message.dart';
 import '../services/network_errors.dart';
 import '../utils/format.dart';
 
@@ -217,28 +218,9 @@ class _SearchScreenState extends State<SearchScreen>
     }
 
     if (_errorMessage.isNotEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.error_outline,
-              size: 64,
-              color: Theme.of(context).colorScheme.error,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              _errorMessage,
-              style: const TextStyle(fontSize: 16),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            ElevatedButton(
-              onPressed: () => _performSearch(_searchController.text),
-              child: const Text('Retry'),
-            ),
-          ],
-        ),
+      return RetryMessage(
+        message: _errorMessage,
+        onRetry: () => _performSearch(_searchController.text),
       );
     }
 

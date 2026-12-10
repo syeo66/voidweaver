@@ -5,6 +5,7 @@ import '../services/app_state.dart';
 import '../models/album_list_type.dart';
 import 'album_tile.dart';
 import 'list_scrollbar.dart';
+import 'retry_message.dart';
 
 class AlbumList extends StatelessWidget {
   const AlbumList({super.key});
@@ -29,24 +30,9 @@ class AlbumList extends StatelessWidget {
 
         // A failed refresh keeps the albums loaded before (see onRefresh)
         if (appState.albumError != null && appState.albums.isEmpty) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.error_outline,
-                  size: 64,
-                  color: Theme.of(context).colorScheme.error,
-                ),
-                const SizedBox(height: 16),
-                Text(appState.albumError!),
-                const SizedBox(height: 16),
-                ElevatedButton(
-                  onPressed: () => appState.loadAlbums(forceRefresh: true),
-                  child: const Text('Retry'),
-                ),
-              ],
-            ),
+          return RetryMessage(
+            message: appState.albumError!,
+            onRetry: () => appState.loadAlbums(forceRefresh: true),
           );
         }
 

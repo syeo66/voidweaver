@@ -11,6 +11,13 @@ each release. A release with nothing a user would notice says so.
 
 ## Unreleased
 
+- The error screens of the album list, artists, an artist's albums and search look alike now, and a long error message scrolls instead of running off the screen (in landscape or with large text).
+
+## 1.3.17 - 2026-12-02
+
+- Fixed: covers no longer flash the placeholder for a moment when you scroll or switch tracks; a cover the app already has is shown at once.
+- Fixed: plays and skips waiting to be sent could be lost or sent twice after the app was closed or logged out at the wrong moment, because two saves of the waiting list could overwrite each other. They are saved one after the other now.
+
 ## 1.3.16 - 2026-11-27
 
 - Fixed: dragging the seek bar to the very end of a track to skip it could count the track as played, so subsoxy took the skip for a play. It now counts as a skip.
