@@ -11,6 +11,8 @@ each release. A release with nothing a user would notice says so.
 
 ## Unreleased
 
+## 1.3.18 - 2026-12-10
+
 - The error screens of the album list, artists, an artist's albums and search look alike now, and a long error message scrolls instead of running off the screen (in landscape or with large text).
 
 ## 1.3.17 - 2026-12-02
