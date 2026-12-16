@@ -81,7 +81,7 @@ void main() {
 
     SharedPreferences.setMockInitialValues({});
     mockApi = newMockApi();
-    when(mockApi.getArtists()).thenAnswer((_) async => []);
+    when(mockApi.getArtists()).thenAnswer((_) async => const CacheResult([]));
     when(mockApi.getRandomSongs(any))
         .thenAnswer((_) async => [song('r1'), song('r2')]);
     when(mockApi.getStreamUrl(any)).thenAnswer(

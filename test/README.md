@@ -10,7 +10,7 @@ Tests need no device, network or platform plugins.
 
 ## Randomized playback test
 
-`services/playback_random_actions_test.dart` runs random sequences of presses (in the app and as system commands) and player events (track ends, buffering, load errors, failing URLs, slow seeks and loads, audio focus loss) against `AudioPlayerService` with the fake player, and checks the rules that must hold once everything has settled. The rules, the seeds and how a run stays deterministic are described at the top of the file. 1000 runs by default (about 4 s).
+`services/playback_random_actions_test.dart` runs random sequences of presses (in the app and as system commands) and player events (track ends, buffering, load errors, failing URLs, albums whose songs can't be fetched, slow seeks and loads, audio focus loss) against `AudioPlayerService` with the fake player, and checks the rules that must hold once everything has settled. The rules, the seeds and how a run stays deterministic are described at the top of the file. 1000 runs by default (about 4 s).
 
 ```bash
 flutter test test/services/playback_random_actions_test.dart --dart-define=PLAYBACK_SEED=<seed>      # replay one, with the service's log

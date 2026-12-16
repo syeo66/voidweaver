@@ -17,7 +17,10 @@
 // Besides the controls and player events, a run can start with a restored
 // queue (restorePlaybackState(), which the first actions overlap), start an
 // album or a single song, and change the password: the stream URLs of the
-// player's items then carry an outdated one, and fail unless cached.
+// player's items then carry an outdated one, and fail unless cached. Some
+// albums have to be fetched first, which takes a while and can fail, also
+// several at once: only the last start counts, and one that fails must leave
+// the current queue as it was.
 //
 // A failure prints its seed and the actions. Replay one, with the service's
 // log lines between the actions:
@@ -88,6 +91,30 @@ String _urlFor(String id, int password) =>
 String _idOf(String url) => Uri.parse(url).queryParameters['id']!;
 int _passwordOf(String url) => int.parse(Uri.parse(url).queryParameters['p']!);
 
+/// Why the fetch of an album's songs failed. Not a failure to play: the
+/// current queue goes on.
+class _FetchFailed implements Exception {
+  const _FetchFailed();
+}
+
+/// An album whose songs the service is fetching
+class _Fetch {
+  _Fetch(this.request, this.album, {required this.overlaps});
+
+  /// Which start it was, see [_Run.queueRequests]
+  final int request;
+
+  /// With its songs; the service gets one without them, so it fetches
+  final Album album;
+  final done = Completer<Album>();
+
+  /// Whether another album was being fetched when it started
+  final bool overlaps;
+
+  /// Whether its songs arrived for the last start, so they become the queue
+  bool takesOver = false;
+}
+
 final _titleInError = RegExp(r'"Title ([^"]+)"');
 
 Song _song(String id) => Song(
@@ -112,6 +139,10 @@ class _Stats {
   int quietRestoreFailures = 0;
   int passwordChanges = 0;
   int songStarts = 0;
+  // Fetches of an album's songs that failed, and of those the ones that
+  // overlapped another start and were the last one
+  int failedFetches = 0;
+  int overlappingFailedFetches = 0;
   // The network coming back, and the times it resumed a track the network
   // had failed on
   int networkEvents = 0;
@@ -201,6 +232,15 @@ class _Run {
   // Album presses whose playAlbum() hasn't completed yet: the service
   // fetches the songs before it replaces the queue
   var albumStarts = 0;
+  // Starts of an album or a song so far: the last one takes over
+  var queueRequests = 0;
+  // Albums whose songs are being fetched, and their playAlbum() calls that
+  // haven't completed yet
+  final fetches = <_Fetch>[];
+  var fetchingStarts = 0;
+  // In a fifth of the runs only: an album that arrives replaces the queue,
+  // and with it the failures the rules below check
+  late final bool fetchesAlbums = seed % 5 == 0;
   // The last time a skip press was surely let through by the debounce, and
   // the last time one may have been; the service's _lastSkipTime is between
   DateTime? lastSkipSure;
@@ -308,6 +348,12 @@ class _Run {
     );
     when(api.readReplayGain(any))
         .thenAnswer((_) async => const ReplayGainData());
+    when(api.getAlbum(any)).thenAnswer(
+      (invocation) => fetches
+          .singleWhere((f) => f.album.id == invocation.positionalArguments[0])
+          .done
+          .future,
+    );
     when(api.scrobbleNowPlaying(any, startedAt: anyNamed('startedAt')))
         .thenAnswer((_) async {});
     when(api.scrobbleSubmission(any, playedAt: anyNamed('playedAt')))
@@ -395,10 +441,13 @@ class _Run {
       await _step();
     }
 
-    // Settle: the saved queue is read, slow seeks and loads finish,
+    // Settle: the saved queue is read, fetches, slow seeks and loads finish,
     // buffering ends
     log.add('-- settle --');
     _readSavedQueue();
+    while (fetches.isNotEmpty) {
+      await _finishFetch();
+    }
     player.seekGate?.complete();
     player.seekGate = null;
     player.loadGate?.complete();
@@ -707,7 +756,9 @@ class _Run {
       action()
           .catchError((Object e) {
             log.add('  -> $name threw: $e');
-            if (mayFail) {
+            if (e is _FetchFailed) {
+              // The current queue goes on, as if nothing was pressed
+            } else if (mayFail) {
               _report();
               disturbed = true;
             } else {
@@ -743,6 +794,85 @@ class _Run {
     }
   }
 
+  Album _newAlbum() {
+    final id = 'a${++albums}';
+    return Album(
+      id: id,
+      name: 'Album $id',
+      artist: 'Artist',
+      songs: [
+        for (var i = 0, count = 1 + random.nextInt(5); i < count; i++)
+          _song('$id-s$i'),
+      ],
+    );
+  }
+
+  /// Starts an album whose songs have to be fetched first. The current queue
+  /// goes on until [_finishFetch], so what the last press asked for holds.
+  Future<void> _startFetchedAlbum() async {
+    // An album pressed just before has its songs and takes over first;
+    // otherwise this start would replace it, which the model doesn't follow
+    await pumpEventQueue(times: 1);
+    final album = _newAlbum();
+    final fetch = _Fetch(++queueRequests, album, overlaps: fetches.isNotEmpty);
+    fetches.add(fetch);
+    fetchingStarts++;
+    _press(
+      'playAlbum(${album.id}, ${album.songs.length} songs to fetch)',
+      () => service.playAlbum(
+        Album(id: album.id, name: album.name, artist: album.artist),
+      ),
+      mayFail: true,
+      whenDone: () {
+        fetchingStarts--;
+        if (fetch.takesOver) albumStarts--;
+      },
+    );
+  }
+
+  /// The songs of one of the albums being fetched arrive, or the fetch fails.
+  Future<void> _finishFetch() async {
+    // Presses on their way (system commands) come before it
+    await pumpEventQueue(times: 1);
+    final fetch = fetches[random.nextInt(fetches.length)];
+    final last = fetch.request == queueRequests;
+    final fails = random.nextBool();
+    if (fails) {
+      log.add('fetch of ${fetch.album.id} fails');
+      stats.failedFetches++;
+      if (last && fetch.overlaps) stats.overlappingFailedFetches++;
+      fetch.done.completeError(const _FetchFailed());
+    } else {
+      log.add('fetch of ${fetch.album.id} done');
+      if (last) {
+        fetch.takesOver = true;
+        albumStarts++;
+        _setIntent(_Intent.play, queue: fetch.album.songs);
+      }
+      fetch.done.complete(fetch.album);
+    }
+    fetches.remove(fetch);
+    // The service acts on it before anything else is pressed
+    await pumpEventQueue(times: 1);
+    if (fails && last) _checkStateAfterFailedFetch();
+  }
+
+  /// Once the last start failed to fetch its songs, the app shows what the
+  /// player does again. Checked right away: the player's next change would
+  /// hide a state that stayed at loading.
+  void _checkStateAfterFailedFetch() {
+    if (service.pendingPlayerOps != 0 || !_ready) return;
+    final expected = player.playing
+        ? PlaybackState.playing
+        : PlaybackState.paused;
+    if (service.playbackState != expected) {
+      problems.add(
+        'state ${service.playbackState} after a failed fetch, '
+        'should be $expected',
+      );
+    }
+  }
+
   /// Notes a seek or load the player made since the last call.
   void _noteSeeks() {
     final seeks = player.seeks.length + player.loadedSources.length;
@@ -766,7 +896,7 @@ class _Run {
 
   Future<void> _step() async {
     _noteSeeks();
-    final roll = random.nextInt(100);
+    final roll = random.nextInt(fetchesAlbums ? 140 : 100);
     if (roll < 12) {
       _control(SystemCommandType.play);
     } else if (roll < 24) {
@@ -780,18 +910,12 @@ class _Run {
     } else if (roll < 53) {
       _control(SystemCommandType.seek, Duration(seconds: random.nextInt(180)));
     } else if (roll < 60) {
-      final count = 1 + random.nextInt(5);
-      final id = 'a${++albums}';
-      final album = Album(
-        id: id,
-        name: 'Album $id',
-        artist: 'Artist',
-        songs: [for (var i = 0; i < count; i++) _song('$id-s$i')],
-      );
+      final album = _newAlbum();
+      queueRequests++;
       _setIntent(_Intent.play, queue: album.songs);
       albumStarts++;
       _press(
-        'playAlbum($id, $count songs)',
+        'playAlbum(${album.id}, ${album.songs.length} songs)',
         () => service.playAlbum(album),
         mayFail: true,
         whenDone: () => albumStarts--,
@@ -873,10 +997,17 @@ class _Run {
       final id = 's${++albums}';
       final song = _song(id);
       stats.songStarts++;
+      queueRequests++;
       _setIntent(_Intent.play, queue: [song]);
       _press('playSong($id)', () => service.playSong(song), mayFail: true);
     } else if (roll < 98) {
       _networkAvailable();
+    } else if (roll < 100) {
+      // Nothing
+    } else if (roll < 120) {
+      await _startFetchedAlbum();
+    } else {
+      if (fetches.isNotEmpty) await _finishFetch();
     }
 
     // Time between this and the next action: none (the actions overlap),
@@ -926,8 +1057,11 @@ class _Run {
     if (service.startsInProgress != 0) {
       problem('${service.startsInProgress} starts still in progress');
     }
-    if (albumStarts != 0) {
-      problem('$albumStarts playAlbum() calls still in progress');
+    if (albumStarts != 0 || fetchingStarts != 0) {
+      problem(
+        '$albumStarts playAlbum() calls still in progress, '
+        '$fetchingStarts of albums to fetch',
+      );
     }
     if (service.playbackState == PlaybackState.loading) {
       problem('stuck at loading');
@@ -1089,7 +1223,9 @@ void main() {
         '${stats.restores} restores (${stats.quietRestoreFailures} failed '
         'quietly), ${stats.passwordChanges} password changes '
         '(${stats.staleFailures} item loads failed only for an outdated URL), '
-        '${stats.songStarts} single songs, ${stats.networkEvents} network '
+        '${stats.songStarts} single songs, ${stats.failedFetches} failed '
+        'album fetches (${stats.overlappingFailedFetches} of them the last of '
+        'several), ${stats.networkEvents} network '
         'events (${stats.networkResumes} resumed)';
     // ignore: avoid_print
     if (_runsOverride > 0) print(summary);
@@ -1118,6 +1254,11 @@ void main() {
         reason: summary,
       );
       expect(stats.songStarts, greaterThan(stats.runs ~/ 2), reason: summary);
+      expect(
+        stats.overlappingFailedFetches,
+        greaterThan(stats.runs ~/ 100),
+        reason: summary,
+      );
       // A failure the network caused, then nothing pressed until the
       // network comes back: rare, like a quiet restore failure
       expect(

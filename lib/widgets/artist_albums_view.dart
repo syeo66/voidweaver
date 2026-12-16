@@ -7,6 +7,7 @@ import '../services/app_state.dart';
 import '../services/network_errors.dart';
 import '../services/subsonic_api.dart';
 import 'album_tile.dart';
+import 'refresh_error.dart';
 import 'retry_message.dart';
 
 /// The albums of [artist] in a grid, loaded when shown; tapping one plays
@@ -32,32 +33,42 @@ class _ArtistAlbumsViewState extends State<ArtistAlbumsView> {
     unawaited(_load());
   }
 
-  Future<void> _load() async {
+  /// Loads the albums; with [refresh] from the server, even if the cached
+  /// list hasn't expired yet. The albums shown stay until the new ones are
+  /// there, or if they can't be loaded.
+  Future<void> _load({bool refresh = false}) async {
     final api = context.read<AppState>().api;
     if (api == null) return;
 
     setState(() {
       _isLoading = true;
-      _albums = [];
       _errorMessage = null;
     });
 
     try {
-      final albums = await api.getArtistAlbums(widget.artist.id);
+      final id = widget.artist.id;
+      final result = refresh
+          ? await api.getArtistAlbums(id, forceRefresh: true)
+          : await api.getArtistAlbums(id);
       if (!mounted) return;
       setState(() {
-        _albums = albums;
+        _albums = result.data;
         _isLoading = false;
       });
+      final error = result.fetchError;
+      if (refresh && error != null) showRefreshError(context, error);
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _errorMessage = NetworkErrorHelper.getErrorMessage(
-          e,
-          context: 'Failed to load albums for ${widget.artist.name}',
-        );
+        if (_albums.isEmpty) {
+          _errorMessage = NetworkErrorHelper.getErrorMessage(
+            e,
+            context: 'Failed to load albums for ${widget.artist.name}',
+          );
+        }
       });
+      if (_albums.isNotEmpty) showRefreshError(context, e);
     }
   }
 
@@ -69,7 +80,8 @@ class _ArtistAlbumsViewState extends State<ArtistAlbumsView> {
       return RetryMessage(message: _errorMessage!, onRetry: _load);
     }
 
-    if (_isLoading) {
+    // On a refresh, the RefreshIndicator shows the progress
+    if (_isLoading && _albums.isEmpty) {
       return const Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -92,7 +104,7 @@ class _ArtistAlbumsViewState extends State<ArtistAlbumsView> {
             const Text('No albums found for this artist'),
             const SizedBox(height: 16),
             ElevatedButton.icon(
-              onPressed: _load,
+              onPressed: () => _load(refresh: true),
               icon: const Icon(Icons.refresh),
               label: const Text('Refresh'),
             ),
@@ -102,7 +114,7 @@ class _ArtistAlbumsViewState extends State<ArtistAlbumsView> {
     }
 
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: () => _load(refresh: true),
       child: GridView.builder(
         padding: const EdgeInsets.all(16),
         gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(

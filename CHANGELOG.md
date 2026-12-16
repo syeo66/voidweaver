@@ -11,6 +11,14 @@ each release. A release with nothing a user would notice says so.
 
 ## Unreleased
 
+- Fixed: tapping two albums (or Random) one after the other while neither could be loaded, e.g. offline, left the player showing "loading" while the music went on, and the songs heard from then on weren't scrobbled, so subsoxy could take them for skips. What you hear while another album is loading counts now, too.
+- Fixed: a cover that couldn't be loaded once (offline, or after the password changed) stayed broken until the app was restarted. It's loaded again the next time it's shown.
+- Fixed: Back on an artist's albums in the Artists tab closed the app; it goes back to the artists now.
+- Fixed: pulling down the artists or an artist's albums only showed the saved list again for the first minutes. It now asks the server, keeps the list and your place in it meanwhile, and says so if the refresh fails.
+- Fixed: a few cover downloads that got stuck, e.g. when switching from Wi-Fi to mobile data, could keep all other covers from loading. They are given up on after the request timeout in the network settings.
+- Search: you can type as soon as the screen opens, and the button to clear the text is there with the first letter.
+- Search: more than 20 artists, albums or songs found are shown as "20+" instead of "20", with a button for more at the end of the list.
+
 ## 1.3.18 - 2026-12-10
 
 - The error screens of the album list, artists, an artist's albums and search look alike now, and a long error message scrolls instead of running off the screen (in landscape or with large text).

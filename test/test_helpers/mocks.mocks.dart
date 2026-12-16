@@ -43,35 +43,40 @@ class _FakeValueNotifier_0<T> extends _i1.SmartFake
     : super(parent, parentInvocation);
 }
 
-class _FakeCacheManager_1 extends _i1.SmartFake implements _i3.CacheManager {
-  _FakeCacheManager_1(Object parent, Invocation parentInvocation)
+class _FakeDuration_1 extends _i1.SmartFake implements Duration {
+  _FakeDuration_1(Object parent, Invocation parentInvocation)
     : super(parent, parentInvocation);
 }
 
-class _FakeNetworkConfig_2 extends _i1.SmartFake implements _i4.NetworkConfig {
-  _FakeNetworkConfig_2(Object parent, Invocation parentInvocation)
+class _FakeCacheManager_2 extends _i1.SmartFake implements _i3.CacheManager {
+  _FakeCacheManager_2(Object parent, Invocation parentInvocation)
     : super(parent, parentInvocation);
 }
 
-class _FakeCacheResult_3<T> extends _i1.SmartFake
+class _FakeNetworkConfig_3 extends _i1.SmartFake implements _i4.NetworkConfig {
+  _FakeNetworkConfig_3(Object parent, Invocation parentInvocation)
+    : super(parent, parentInvocation);
+}
+
+class _FakeCacheResult_4<T> extends _i1.SmartFake
     implements _i5.CacheResult<T> {
-  _FakeCacheResult_3(Object parent, Invocation parentInvocation)
+  _FakeCacheResult_4(Object parent, Invocation parentInvocation)
     : super(parent, parentInvocation);
 }
 
-class _FakeAlbum_4 extends _i1.SmartFake implements _i6.Album {
-  _FakeAlbum_4(Object parent, Invocation parentInvocation)
+class _FakeAlbum_5 extends _i1.SmartFake implements _i6.Album {
+  _FakeAlbum_5(Object parent, Invocation parentInvocation)
     : super(parent, parentInvocation);
 }
 
-class _FakeReplayGainData_5 extends _i1.SmartFake
+class _FakeReplayGainData_6 extends _i1.SmartFake
     implements _i7.ReplayGainData {
-  _FakeReplayGainData_5(Object parent, Invocation parentInvocation)
+  _FakeReplayGainData_6(Object parent, Invocation parentInvocation)
     : super(parent, parentInvocation);
 }
 
-class _FakeSearchResult_6 extends _i1.SmartFake implements _i6.SearchResult {
-  _FakeSearchResult_6(Object parent, Invocation parentInvocation)
+class _FakeSearchResult_7 extends _i1.SmartFake implements _i6.SearchResult {
+  _FakeSearchResult_7(Object parent, Invocation parentInvocation)
     : super(parent, parentInvocation);
 }
 
@@ -135,15 +140,21 @@ class MockSubsonicApi extends _i1.Mock implements _i8.SubsonicApi {
   ) as String);
 
   @override
+  Duration get coverArtTimeout => (super.noSuchMethod(
+    Invocation.getter(#coverArtTimeout),
+    returnValue: _FakeDuration_1(this, Invocation.getter(#coverArtTimeout)),
+  ) as Duration);
+
+  @override
   _i3.CacheManager get coverArtCache => (super.noSuchMethod(
     Invocation.getter(#coverArtCache),
-    returnValue: _FakeCacheManager_1(this, Invocation.getter(#coverArtCache)),
+    returnValue: _FakeCacheManager_2(this, Invocation.getter(#coverArtCache)),
   ) as _i3.CacheManager);
 
   @override
   _i4.NetworkConfig get networkConfig => (super.noSuchMethod(
     Invocation.getter(#networkConfig),
-    returnValue: _FakeNetworkConfig_2(this, Invocation.getter(#networkConfig)),
+    returnValue: _FakeNetworkConfig_3(this, Invocation.getter(#networkConfig)),
   ) as _i4.NetworkConfig);
 
   @override
@@ -175,7 +186,7 @@ class MockSubsonicApi extends _i1.Mock implements _i8.SubsonicApi {
       #forceRefresh: forceRefresh,
     }),
     returnValue: _i10.Future<_i5.CacheResult<List<_i6.Album>>>.value(
-      _FakeCacheResult_3<List<_i6.Album>>(
+      _FakeCacheResult_4<List<_i6.Album>>(
         this,
         Invocation.method(#getAlbumList, [], {
           #type: type,
@@ -195,7 +206,7 @@ class MockSubsonicApi extends _i1.Mock implements _i8.SubsonicApi {
   _i10.Future<_i6.Album> getAlbum(String? id) => (super.noSuchMethod(
     Invocation.method(#getAlbum, [id]),
     returnValue: _i10.Future<_i6.Album>.value(
-      _FakeAlbum_4(this, Invocation.method(#getAlbum, [id])),
+      _FakeAlbum_5(this, Invocation.method(#getAlbum, [id])),
     ),
   ) as _i10.Future<_i6.Album>);
 
@@ -229,7 +240,7 @@ class MockSubsonicApi extends _i1.Mock implements _i8.SubsonicApi {
       (super.noSuchMethod(
         Invocation.method(#readReplayGain, [id]),
         returnValue: _i10.Future<_i7.ReplayGainData>.value(
-          _FakeReplayGainData_5(this, Invocation.method(#readReplayGain, [id])),
+          _FakeReplayGainData_6(this, Invocation.method(#readReplayGain, [id])),
         ),
       ) as _i10.Future<_i7.ReplayGainData>);
 
@@ -284,49 +295,51 @@ class MockSubsonicApi extends _i1.Mock implements _i8.SubsonicApi {
       ) as _i10.Future<void>);
 
   @override
-  _i10.Future<_i6.SearchResult> search(
-    String? query, {
-    int? artistCount = 20,
-    int? albumCount = 20,
-    int? songCount = 20,
+  _i10.Future<_i6.SearchResult> search(String? query, {int? limit = 20}) =>
+      (super.noSuchMethod(
+        Invocation.method(#search, [query], {#limit: limit}),
+        returnValue: _i10.Future<_i6.SearchResult>.value(
+          _FakeSearchResult_7(
+            this,
+            Invocation.method(#search, [query], {#limit: limit}),
+          ),
+        ),
+      ) as _i10.Future<_i6.SearchResult>);
+
+  @override
+  _i10.Future<_i5.CacheResult<List<_i6.Artist>>> getArtists({
+    bool? forceRefresh = false,
+  }) => (super.noSuchMethod(
+    Invocation.method(#getArtists, [], {#forceRefresh: forceRefresh}),
+    returnValue: _i10.Future<_i5.CacheResult<List<_i6.Artist>>>.value(
+      _FakeCacheResult_4<List<_i6.Artist>>(
+        this,
+        Invocation.method(#getArtists, [], {#forceRefresh: forceRefresh}),
+      ),
+    ),
+  ) as _i10.Future<_i5.CacheResult<List<_i6.Artist>>>);
+
+  @override
+  _i10.Future<_i5.CacheResult<List<_i6.Album>>> getArtistAlbums(
+    String? artistId, {
+    bool? forceRefresh = false,
   }) => (super.noSuchMethod(
     Invocation.method(
-      #search,
-      [query],
-      {
-        #artistCount: artistCount,
-        #albumCount: albumCount,
-        #songCount: songCount,
-      },
+      #getArtistAlbums,
+      [artistId],
+      {#forceRefresh: forceRefresh},
     ),
-    returnValue: _i10.Future<_i6.SearchResult>.value(
-      _FakeSearchResult_6(
+    returnValue: _i10.Future<_i5.CacheResult<List<_i6.Album>>>.value(
+      _FakeCacheResult_4<List<_i6.Album>>(
         this,
         Invocation.method(
-          #search,
-          [query],
-          {
-            #artistCount: artistCount,
-            #albumCount: albumCount,
-            #songCount: songCount,
-          },
+          #getArtistAlbums,
+          [artistId],
+          {#forceRefresh: forceRefresh},
         ),
       ),
     ),
-  ) as _i10.Future<_i6.SearchResult>);
-
-  @override
-  _i10.Future<List<_i6.Artist>> getArtists() => (super.noSuchMethod(
-    Invocation.method(#getArtists, []),
-    returnValue: _i10.Future<List<_i6.Artist>>.value(<_i6.Artist>[]),
-  ) as _i10.Future<List<_i6.Artist>>);
-
-  @override
-  _i10.Future<List<_i6.Album>> getArtistAlbums(String? artistId) =>
-      (super.noSuchMethod(
-        Invocation.method(#getArtistAlbums, [artistId]),
-        returnValue: _i10.Future<List<_i6.Album>>.value(<_i6.Album>[]),
-      ) as _i10.Future<List<_i6.Album>>);
+  ) as _i10.Future<_i5.CacheResult<List<_i6.Album>>>);
 
   @override
   _i10.Future<void> clearCache() => (super.noSuchMethod(
@@ -383,7 +396,7 @@ class MockSettingsService extends _i1.Mock implements _i12.SettingsService {
   @override
   _i4.NetworkConfig get networkConfig => (super.noSuchMethod(
     Invocation.getter(#networkConfig),
-    returnValue: _FakeNetworkConfig_2(this, Invocation.getter(#networkConfig)),
+    returnValue: _FakeNetworkConfig_3(this, Invocation.getter(#networkConfig)),
   ) as _i4.NetworkConfig);
 
   @override

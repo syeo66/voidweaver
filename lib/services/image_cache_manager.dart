@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -287,10 +288,26 @@ class CoverArtImageProvider extends ImageProvider<CoverArtImageProvider> {
     ImageDecoderCallback decode,
   ) {
     return MultiFrameImageStreamCompleter(
-      codec: _load(key, decode),
+      codec: _loadOrEvict(key, decode),
       scale: 1.0,
       debugLabel: key.cacheKey,
     );
+  }
+
+  /// Loads the cover; one that fails leaves Flutter's image cache, which
+  /// otherwise keeps the failure, so the cover would stay broken wherever
+  /// it's shown next, also once the network or the password is fine again.
+  Future<ui.Codec> _loadOrEvict(
+    CoverArtImageProvider key,
+    ImageDecoderCallback decode,
+  ) async {
+    try {
+      return await _load(key, decode);
+    } catch (_) {
+      // Not right away: the image cache may only be about to add the key
+      scheduleMicrotask(() => PaintingBinding.instance.imageCache.evict(key));
+      rethrow;
+    }
   }
 
   Future<ui.Codec> _load(

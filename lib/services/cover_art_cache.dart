@@ -20,6 +20,9 @@ abstract interface class CoverArtLogin {
   /// The `User-Agent` of the app's requests
   String get userAgent;
 
+  /// How long a cover may take to answer, and then to send more data
+  Duration get coverArtTimeout;
+
   /// Whether [body], a document the server answered with instead of an
   /// image, refuses the credentials; sets the login's flag then
   bool checkRefusal(String body);
@@ -62,6 +65,10 @@ CacheManager createCoverArtCache(CoverArtLogin login) => CacheManager(
 /// - sets the login's `credentialsRejected` when a cover is refused for the
 ///   credentials, see [CoverArtLogin.checkRefusal]
 /// - sends its `User-Agent` ([CoverArtLogin.userAgent])
+/// - gives up on a server that doesn't answer, or stops sending, for
+///   [CoverArtLogin.coverArtTimeout]. The cache manager fetches 10 covers at
+///   a time, so a few connections that died unnoticed (a switch from Wi-Fi to
+///   mobile data) would otherwise hold up all the others.
 class CoverArtFileService extends FileService {
   CoverArtFileService(this._login, {http.Client? httpClient})
     : _client = httpClient ?? http.Client();
@@ -81,10 +88,29 @@ class CoverArtFileService extends FileService {
     if (login.hasRejectedCredentials) {
       throw const HttpException('Credentials rejected, cover art not fetched');
     }
-    final request = http.Request('GET', Uri.parse(url));
+    final timeout = login.coverArtTimeout;
+    final abort = Completer<void>();
+    final request = http.AbortableRequest(
+      'GET',
+      Uri.parse(url),
+      abortTrigger: abort.future,
+    );
     if (headers != null) request.headers.addAll(headers);
     request.headers['User-Agent'] = login.userAgent;
-    final response = await _client.send(request);
+    final http.StreamedResponse answer;
+    try {
+      answer = await _client.send(request).timeout(timeout);
+    } on TimeoutException {
+      // The timeout alone only stops waiting for it
+      abort.complete();
+      rethrow;
+    }
+    final response = http.StreamedResponse(
+      _untilStalled(answer.stream, timeout),
+      answer.statusCode,
+      contentLength: answer.contentLength,
+      headers: answer.headers,
+    );
     final type = response.headers['content-type'];
     if (response.statusCode == 200 && type != null && isDocument(type)) {
       final body = await _readStart(response.stream);
@@ -101,6 +127,24 @@ class CoverArtFileService extends FileService {
       );
     }
     return HttpGetResponse(response, request.url);
+  }
+
+  /// [body], ending with a [TimeoutException] once no data came for
+  /// [timeout]. Not a limit for the whole cover: a slow connection may take
+  /// longer, as long as it goes on.
+  static Stream<List<int>> _untilStalled(
+    Stream<List<int>> body,
+    Duration timeout,
+  ) async* {
+    final chunks = StreamIterator(body);
+    try {
+      while (await chunks.moveNext().timeout(timeout)) {
+        yield chunks.current;
+      }
+    } finally {
+      // Closes the connection if the body isn't at its end
+      unawaited(chunks.cancel());
+    }
   }
 
   /// Whether [contentType] is a document rather than an image: XML or JSON

@@ -43,13 +43,26 @@ void main() {
     mockApi = newMockApi();
   });
 
+  /// Pulls the list down to refresh it, up to where the refresh starts
+  Future<void> pull(WidgetTester tester) async {
+    await tester.fling(
+      find.byType(RefreshIndicator),
+      const Offset(0, 300),
+      1000,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+  }
+
   group('ArtistScreen', () {
     testWidgets('lists the artists and shows the albums of a tapped one', (
       tester,
     ) async {
-      when(mockApi.getArtists()).thenAnswer((_) async => [artistA, artistB]);
+      when(mockApi.getArtists())
+          .thenAnswer((_) async => CacheResult([artistA, artistB]));
       when(mockApi.getArtistAlbums('a'))
-          .thenAnswer((_) async => albums('A', 2));
+          .thenAnswer((_) async => CacheResult(albums('A', 2)));
       await tester.pumpWidget(app(const ArtistScreen(), api: mockApi));
       await tester.pump();
 
@@ -69,12 +82,12 @@ void main() {
     testWidgets('ignores artists arriving after the screen is gone', (
       tester,
     ) async {
-      final artists = Completer<List<Artist>>();
+      final artists = Completer<CacheResult<List<Artist>>>();
       when(mockApi.getArtists()).thenAnswer((_) => artists.future);
       await tester.pumpWidget(app(const ArtistScreen(), api: mockApi));
 
       await tester.pumpWidget(const SizedBox());
-      artists.complete([artistA]);
+      artists.complete(CacheResult([artistA]));
       await tester.pump();
 
       expect(tester.takeException(), isNull);
@@ -83,7 +96,7 @@ void main() {
     testWidgets('ignores an error arriving after the screen is gone', (
       tester,
     ) async {
-      final artists = Completer<List<Artist>>();
+      final artists = Completer<CacheResult<List<Artist>>>();
       when(mockApi.getArtists()).thenAnswer((_) => artists.future);
       await tester.pumpWidget(app(const ArtistScreen(), api: mockApi));
 
@@ -97,11 +110,12 @@ void main() {
     testWidgets('drops the albums of an artist the user went back from', (
       tester,
     ) async {
-      final albumsA = Completer<List<Album>>();
-      when(mockApi.getArtists()).thenAnswer((_) async => [artistA, artistB]);
+      final albumsA = Completer<CacheResult<List<Album>>>();
+      when(mockApi.getArtists())
+          .thenAnswer((_) async => CacheResult([artistA, artistB]));
       when(mockApi.getArtistAlbums('a')).thenAnswer((_) => albumsA.future);
       when(mockApi.getArtistAlbums('b'))
-          .thenAnswer((_) async => albums('B', 1));
+          .thenAnswer((_) async => CacheResult(albums('B', 1)));
       await tester.pumpWidget(app(const ArtistScreen(), api: mockApi));
       await tester.pump();
 
@@ -114,7 +128,7 @@ void main() {
       await tester.pump();
       expect(find.text('B album 0'), findsOneWidget);
 
-      albumsA.complete(albums('A', 1));
+      albumsA.complete(CacheResult(albums('A', 1)));
       await tester.pump();
 
       expect(find.text('B album 0'), findsOneWidget);
@@ -124,8 +138,9 @@ void main() {
     testWidgets('drops an album error after going back to the artists', (
       tester,
     ) async {
-      final albumsA = Completer<List<Album>>();
-      when(mockApi.getArtists()).thenAnswer((_) async => [artistA]);
+      final albumsA = Completer<CacheResult<List<Album>>>();
+      when(mockApi.getArtists())
+          .thenAnswer((_) async => CacheResult([artistA]));
       when(mockApi.getArtistAlbums('a')).thenAnswer((_) => albumsA.future);
       await tester.pumpWidget(app(const ArtistScreen(), api: mockApi));
       await tester.pump();
@@ -142,6 +157,102 @@ void main() {
       expect(find.text('Artist A'), findsOneWidget);
     });
 
+    testWidgets('pulling fetches the artists, keeping the list meanwhile', (
+      tester,
+    ) async {
+      when(mockApi.getArtists())
+          .thenAnswer((_) async => CacheResult([artistA]));
+      final fresh = Completer<CacheResult<List<Artist>>>();
+      when(mockApi.getArtists(forceRefresh: true))
+          .thenAnswer((_) => fresh.future);
+      await tester.pumpWidget(app(const ArtistScreen(), api: mockApi));
+      await tester.pump();
+
+      await pull(tester);
+      verify(mockApi.getArtists(forceRefresh: true)).called(1);
+      expect(find.text('Artist A'), findsOneWidget);
+      expect(find.text('Loading artists...'), findsNothing);
+
+      fresh.complete(CacheResult([artistA, artistB]));
+      await tester.pumpAndSettle();
+      expect(find.text('Artist B'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('a refresh keeps the place in the list', (tester) async {
+      final many = [
+        for (var i = 0; i < 100; i++) Artist(id: '$i', name: 'Artist $i'),
+      ];
+      when(mockApi.getArtists()).thenAnswer((_) async => CacheResult(many));
+      when(mockApi.getArtists(forceRefresh: true))
+          .thenAnswer((_) async => CacheResult([...many]));
+      await tester.pumpWidget(app(const ArtistScreen(), api: mockApi));
+      await tester.pump();
+      await tester.drag(find.byType(ListView), const Offset(0, -2000));
+      await tester.pumpAndSettle();
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      final before = position.pixels;
+      expect(before, greaterThan(1000));
+
+      final refresh = tester.state<RefreshIndicatorState>(
+        find.byType(RefreshIndicator),
+      );
+      unawaited(refresh.show());
+      await tester.pumpAndSettle();
+
+      verify(mockApi.getArtists(forceRefresh: true)).called(1);
+      expect(
+        tester
+            .state<ScrollableState>(find.byType(Scrollable).first)
+            .position
+            .pixels,
+        before,
+      );
+    });
+
+    testWidgets('a failed refresh says so and keeps the artists', (
+      tester,
+    ) async {
+      when(mockApi.getArtists())
+          .thenAnswer((_) async => CacheResult([artistA]));
+      // The cached list, as the fetch failed
+      when(mockApi.getArtists(forceRefresh: true)).thenAnswer(
+        (_) async => CacheResult([
+          artistA,
+        ], fetchError: const SubsonicException(0, 'busy')),
+      );
+      await tester.pumpWidget(app(const ArtistScreen(), api: mockApi));
+      await tester.pump();
+
+      await pull(tester);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Refresh failed: The server reported an error: busy'),
+        findsOneWidget,
+      );
+      expect(find.text('Artist A'), findsOneWidget);
+    });
+
+    testWidgets(
+      'a refresh that fails without a cached list keeps the artists',
+      (tester) async {
+        when(mockApi.getArtists())
+            .thenAnswer((_) async => CacheResult([artistA]));
+        when(mockApi.getArtists(forceRefresh: true))
+            .thenAnswer((_) async => throw const SubsonicException(0, 'busy'));
+        await tester.pumpWidget(app(const ArtistScreen(), api: mockApi));
+        await tester.pump();
+
+        await pull(tester);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Refresh failed: '), findsOneWidget);
+        expect(find.text('Artist A'), findsOneWidget);
+        expect(find.text('Retry'), findsNothing);
+      },
+    );
+
     testWidgets('shows no spinner without an API', (tester) async {
       await tester.pumpWidget(app(const ArtistScreen()));
       await tester.pump();
@@ -154,7 +265,7 @@ void main() {
   group('ArtistDetailScreen', () {
     testWidgets('shows the artist\'s albums', (tester) async {
       when(mockApi.getArtistAlbums('a'))
-          .thenAnswer((_) async => albums('A', 2));
+          .thenAnswer((_) async => CacheResult(albums('A', 2)));
       await tester.pumpWidget(
         app(ArtistDetailScreen(artist: artistA), api: mockApi),
       );
@@ -167,14 +278,14 @@ void main() {
     testWidgets('ignores albums arriving after the screen is gone', (
       tester,
     ) async {
-      final albumsA = Completer<List<Album>>();
+      final albumsA = Completer<CacheResult<List<Album>>>();
       when(mockApi.getArtistAlbums('a')).thenAnswer((_) => albumsA.future);
       await tester.pumpWidget(
         app(ArtistDetailScreen(artist: artistA), api: mockApi),
       );
 
       await tester.pumpWidget(const SizedBox());
-      albumsA.complete(albums('A', 1));
+      albumsA.complete(CacheResult(albums('A', 1)));
       await tester.pump();
 
       expect(tester.takeException(), isNull);
@@ -183,7 +294,7 @@ void main() {
     testWidgets('ignores an error arriving after the screen is gone', (
       tester,
     ) async {
-      final albumsA = Completer<List<Album>>();
+      final albumsA = Completer<CacheResult<List<Album>>>();
       when(mockApi.getArtistAlbums('a')).thenAnswer((_) => albumsA.future);
       await tester.pumpWidget(
         app(ArtistDetailScreen(artist: artistA), api: mockApi),
@@ -202,7 +313,7 @@ void main() {
       var fail = true;
       when(mockApi.getArtistAlbums('a')).thenAnswer((_) async {
         if (fail) throw Exception('offline');
-        return albums('A', 1);
+        return CacheResult(albums('A', 1));
       });
       await tester.pumpWidget(
         app(ArtistDetailScreen(artist: artistA), api: mockApi),
@@ -219,6 +330,43 @@ void main() {
 
       expect(find.text('Retry'), findsNothing);
       expect(find.text('A album 0'), findsOneWidget);
+    });
+
+    testWidgets('pulling fetches the albums, keeping them meanwhile', (
+      tester,
+    ) async {
+      when(mockApi.getArtistAlbums('a'))
+          .thenAnswer((_) async => CacheResult(albums('A', 1)));
+      var fresh = Completer<CacheResult<List<Album>>>();
+      when(mockApi.getArtistAlbums('a', forceRefresh: true))
+          .thenAnswer((_) => fresh.future);
+      await tester.pumpWidget(
+        app(ArtistDetailScreen(artist: artistA), api: mockApi),
+      );
+      await tester.pump();
+
+      await pull(tester);
+      expect(find.text('A album 0'), findsOneWidget);
+      expect(find.text('Loading albums...'), findsNothing);
+      fresh.complete(CacheResult(albums('A', 2)));
+      await tester.pumpAndSettle();
+      expect(find.text('A album 1'), findsOneWidget);
+
+      // And a failed one says so
+      fresh = Completer<CacheResult<List<Album>>>();
+      await pull(tester);
+      fresh.complete(
+        CacheResult(
+          albums('A', 2),
+          fetchError: const SubsonicException(0, 'busy'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Refresh failed: The server reported an error: busy'),
+        findsOneWidget,
+      );
+      expect(find.text('A album 1'), findsOneWidget);
     });
 
     testWidgets('shows no spinner without an API', (tester) async {

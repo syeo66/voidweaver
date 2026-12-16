@@ -118,6 +118,120 @@ void main() {
     expect(find.text('Artists (1)'), findsOneWidget);
   });
 
+  testWidgets('can be typed in at once, and cleared', (tester) async {
+    when(mockApi.search(any)).thenAnswer((_) async => resultWithArtists(1));
+    await tester.pumpWidget(screen());
+    await tester.pump();
+
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+    expect(find.byTooltip('Clear search'), findsNothing);
+
+    // Without tapping the field, and before the search starts
+    tester.testTextInput.enterText('ab');
+    await tester.pump();
+    expect(find.byTooltip('Clear search'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Clear search'));
+    await tester.pump();
+    expect(find.text('ab'), findsNothing);
+    expect(find.byTooltip('Clear search'), findsNothing);
+
+    await tester.pump(const Duration(seconds: 1));
+    verifyNever(mockApi.search(any));
+  });
+
+  testWidgets('fits a phone in landscape with the keyboard open', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 2.625;
+    tester.view.physicalSize = const Size(2400, 1080);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 520);
+    addTearDown(tester.view.reset);
+    when(mockApi.search(any)).thenAnswer((_) async => resultWithArtists(0));
+    await tester.pumpWidget(screen());
+    expect(tester.takeException(), isNull);
+
+    await tester.enterText(find.byType(TextField), 'ab');
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(find.text('No results found'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  group('more results than the limit', () {
+    Future<void> search(WidgetTester tester) async {
+      when(mockApi.search(any)).thenAnswer((_) async => resultWithArtists(20));
+      await tester.pumpWidget(screen());
+      await tester.enterText(find.byType(TextField), 'ab');
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+    }
+
+    testWidgets('are not counted as all, and can be shown', (tester) async {
+      await search(tester);
+      expect(find.text('Artists (20+)'), findsOneWidget);
+      expect(find.text('Albums (0)'), findsOneWidget);
+
+      final more = Completer<SearchResult>();
+      when(mockApi.search('ab', limit: 100)).thenAnswer((_) => more.future);
+      await tester.scrollUntilVisible(
+        find.text('Show more'),
+        300,
+        scrollable: find.descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.tap(find.text('Show more'));
+      await tester.pump();
+      // The results stay meanwhile
+      expect(find.text('Artist 19'), findsOneWidget);
+      expect(find.text('Show more'), findsNothing);
+
+      more.complete(resultWithArtists(37));
+      await tester.pumpAndSettle();
+      expect(find.text('Artists (37)'), findsOneWidget);
+      expect(find.text('Artist 19'), findsOneWidget);
+      expect(find.text('Artist 0'), findsNothing);
+    });
+
+    testWidgets('that fail to load can be tried again', (tester) async {
+      await search(tester);
+      when(mockApi.search('ab', limit: 100))
+          .thenAnswer((_) async => throw const SubsonicException(0, 'busy'));
+      await tester.drag(find.byType(ListView), const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Show more'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Search failed: The server reported an error: busy'),
+        findsOneWidget,
+      );
+      expect(find.text('Artists (20+)'), findsOneWidget);
+      expect(find.text('Show more'), findsOneWidget);
+    });
+
+    testWidgets('are dropped for a newer search', (tester) async {
+      await search(tester);
+      final more = Completer<SearchResult>();
+      when(mockApi.search('ab', limit: 100)).thenAnswer((_) => more.future);
+      await tester.drag(find.byType(ListView), const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Show more'));
+      await tester.pump();
+
+      await tester.enterText(find.byType(TextField), 'abc');
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      more.complete(resultWithArtists(37));
+      await tester.pump();
+
+      expect(find.text('Artists (20+)'), findsOneWidget);
+      expect(find.text('Artists (37)'), findsNothing);
+    });
+  });
+
   testWidgets('drops the response to an older query', (tester) async {
     final older = Completer<SearchResult>();
     final newer = Completer<SearchResult>();

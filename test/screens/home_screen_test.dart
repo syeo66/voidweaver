@@ -1,5 +1,6 @@
 import 'package:flutter_cache_manager/flutter_cache_manager.dart'
     show CacheManager;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mockito/mockito.dart';
@@ -299,8 +300,9 @@ void main() {
   testWidgets('loads the artists only once the Artists tab is opened', (
     tester,
   ) async {
-    when(mockApi.getArtists())
-        .thenAnswer((_) async => [Artist(id: 'a', name: 'Some Artist')]);
+    when(mockApi.getArtists()).thenAnswer(
+      (_) async => CacheResult([Artist(id: 'a', name: 'Some Artist')]),
+    );
     await pumpHome(tester);
     verifyNever(mockApi.getArtists());
 
@@ -316,6 +318,67 @@ void main() {
     expect(find.text('Some Artist'), findsOneWidget);
     verify(mockApi.getArtists()).called(1);
   });
+
+  for (final orientation in Orientation.values) {
+    testWidgets('Back leads from an artist to the artists, but only while '
+        'they are shown (${orientation.name})', (tester) async {
+      _setOrientation(tester, orientation);
+      when(mockApi.getArtists()).thenAnswer(
+        (_) async => CacheResult([Artist(id: 'a', name: 'Some Artist')]),
+      );
+      when(mockApi.getArtistAlbums('a')).thenAnswer(
+        (_) async => CacheResult([
+          Album(id: 'al', name: 'Their Album', artist: 'Some Artist'),
+        ]),
+      );
+      // Whether Back was left to the system, which closes the app
+      var left = 0;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'SystemNavigator.pop') left++;
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      Future<void> back() async {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+
+      await pumpHome(tester);
+      await tester.tap(find.text('Artists'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Some Artist'));
+      await tester.pumpAndSettle();
+      expect(find.text('Their Album'), findsOneWidget);
+
+      await back();
+      expect(find.text('Their Album'), findsNothing);
+      expect(find.text('Some Artist'), findsOneWidget);
+      expect(left, 0);
+
+      // From the artists it leaves, as from the other tabs
+      await back();
+      expect(left, 1);
+
+      // With an artist open in the hidden tab as well
+      await tester.tap(find.text('Some Artist'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Albums'));
+      await tester.pumpAndSettle();
+      await back();
+      expect(left, 2);
+      await tester.tap(find.byIcon(Icons.person));
+      await tester.pumpAndSettle();
+      expect(find.text('Their Album'), findsOneWidget);
+    });
+  }
 
   testWidgets('the sleep timer can be started and cancelled', (tester) async {
     await pumpHome(tester);

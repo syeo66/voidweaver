@@ -124,10 +124,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   errorMessage: 'Failed to load albums. Please try refreshing.',
                 ),
                 if (_artistsOpened)
-                  const ArtistScreen().withErrorBoundary(
-                    errorMessage:
-                        'Failed to load artists. Please try refreshing.',
-                  )
+                  ArtistScreen(isShown: _currentIndex == _artistsTabIndex)
+                      .withErrorBoundary(
+                        errorMessage:
+                            'Failed to load artists. Please try refreshing.',
+                      )
                 else
                   const SizedBox.shrink(),
                 ErrorBoundary(

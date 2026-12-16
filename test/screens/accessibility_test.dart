@@ -102,7 +102,7 @@ void main() {
       buildSignature: '',
     );
     mockApi = newMockApi();
-    when(mockApi.getArtists()).thenAnswer((_) async => []);
+    when(mockApi.getArtists()).thenAnswer((_) async => const CacheResult([]));
     when(mockApi.getStreamUrl(any)).thenAnswer(
       (invocation) =>
           'https://music.test/rest/stream?id=${invocation.positionalArguments.first}',

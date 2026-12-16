@@ -10,10 +10,15 @@ import '../services/network_errors.dart';
 import '../utils/format.dart';
 import '../widgets/artist_albums_view.dart';
 import '../widgets/list_scrollbar.dart';
+import '../widgets/refresh_error.dart';
 import '../widgets/retry_message.dart';
 
 class ArtistScreen extends StatefulWidget {
-  const ArtistScreen({super.key});
+  const ArtistScreen({super.key, this.isShown = true});
+
+  /// Whether the user sees the screen: the home screen keeps it while
+  /// another tab is shown, where Back isn't meant for it.
+  final bool isShown;
 
   @override
   State<ArtistScreen> createState() => _ArtistScreenState();
@@ -32,7 +37,10 @@ class _ArtistScreenState extends State<ArtistScreen> {
     unawaited(_loadArtists());
   }
 
-  Future<void> _loadArtists() async {
+  /// Loads the artists; with [refresh] from the server, even if the cached
+  /// list hasn't expired yet. The artists listed stay until the new ones
+  /// are there, or if they can't be loaded.
+  Future<void> _loadArtists({bool refresh = false}) async {
     final api = context.read<AppState>().api;
     if (api == null) return;
 
@@ -42,21 +50,28 @@ class _ArtistScreenState extends State<ArtistScreen> {
     });
 
     try {
-      final artists = await api.getArtists();
+      final result = refresh
+          ? await api.getArtists(forceRefresh: true)
+          : await api.getArtists();
       if (!mounted) return;
       setState(() {
-        _artists = artists;
+        _artists = result.data;
         _isLoadingArtists = false;
       });
+      final error = result.fetchError;
+      if (refresh && error != null) showRefreshError(context, error);
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _isLoadingArtists = false;
-        _errorMessage = NetworkErrorHelper.getErrorMessage(
-          e,
-          context: 'Failed to load artists',
-        );
+        if (_artists.isEmpty) {
+          _errorMessage = NetworkErrorHelper.getErrorMessage(
+            e,
+            context: 'Failed to load artists',
+          );
+        }
       });
+      if (_artists.isNotEmpty) showRefreshError(context, e);
     }
   }
 
@@ -66,14 +81,22 @@ class _ArtistScreenState extends State<ArtistScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_selectedArtist?.name ?? 'Artists'),
-        leading: _selectedArtist != null
-            ? BackButton(onPressed: () => _showArtist(null))
-            : null,
+    // Back leads from an artist's albums to the artists, like the button in
+    // the app bar, rather than out of the app
+    return PopScope<Object?>(
+      canPop: !widget.isShown || _selectedArtist == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _showArtist(null);
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(_selectedArtist?.name ?? 'Artists'),
+          leading: _selectedArtist != null
+              ? BackButton(onPressed: () => _showArtist(null))
+              : null,
+        ),
+        body: _buildBody(),
       ),
-      body: _buildBody(),
     );
   }
 
@@ -93,7 +116,8 @@ class _ArtistScreenState extends State<ArtistScreen> {
   }
 
   Widget _buildArtistList() {
-    if (_isLoadingArtists) {
+    // On a refresh, the RefreshIndicator shows the progress
+    if (_isLoadingArtists && _artists.isEmpty) {
       return const Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -120,7 +144,7 @@ class _ArtistScreenState extends State<ArtistScreen> {
             const Text('No artists found'),
             const SizedBox(height: 16),
             ElevatedButton.icon(
-              onPressed: _loadArtists,
+              onPressed: () => _loadArtists(refresh: true),
               icon: const Icon(Icons.refresh),
               label: const Text('Refresh'),
             ),
@@ -130,10 +154,12 @@ class _ArtistScreenState extends State<ArtistScreen> {
     }
 
     return RefreshIndicator(
-      onRefresh: _loadArtists,
+      onRefresh: () => _loadArtists(refresh: true),
       child: ListScrollbar(
         builder: (context, controller) => ListView.builder(
           controller: controller,
+          // A list that fits the screen can be pulled as well
+          physics: const AlwaysScrollableScrollPhysics(),
           itemCount: _artists.length,
           itemBuilder: (context, index) {
             final artist = _artists[index];

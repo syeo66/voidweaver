@@ -66,7 +66,19 @@ class AudioPlayerService extends ChangeNotifier {
   UnmodifiableListView<Song> _playlistView = UnmodifiableListView(const []);
   List<Song>? _playlistViewOf;
 
-  PlaybackState _playbackState = PlaybackState.stopped;
+  // What the player does, as far as the service has followed it. A change of
+  // it replaces the loading shown for a queue being fetched.
+  PlaybackState _playerState = PlaybackState.stopped;
+  PlaybackState get _playbackState => _playerState;
+  set _playbackState(PlaybackState state) {
+    _playerState = state;
+    _showsFetch = false;
+  }
+
+  // Whether [playbackState] is loading because the songs of a new queue are
+  // being fetched, see _startQueue(). Apart from [_playbackState], which the
+  // current queue keeps meanwhile: it plays on, and what's heard of it counts.
+  bool _showsFetch = false;
   int _currentIndex = 0;
   // Changes several times a second, so it has its own listenable ([position])
   // instead of notifying the service's listeners
@@ -199,7 +211,10 @@ class AudioPlayerService extends ChangeNotifier {
   @visibleForTesting
   bool get isSkipOperationInProgress => _skipping;
 
-  PlaybackState get playbackState => _playbackState;
+  /// What the app shows: what the player does, or loading while the songs of
+  /// a new queue are fetched
+  PlaybackState get playbackState =>
+      _showsFetch ? PlaybackState.loading : _playbackState;
 
   /// The queue, read-only. The same object until the queue is replaced, so
   /// listeners can tell a new queue by identity. Shows ReplayGain data read
@@ -390,8 +405,7 @@ class AudioPlayerService extends ChangeNotifier {
     Future<List<Song>> Function() fetch,
   ) async {
     final request = ++_queueRequests;
-    final previousState = _playbackState;
-    _playbackState = PlaybackState.loading;
+    _showsFetch = true;
     notifyListeners();
 
     final List<Song> songs;
@@ -399,11 +413,9 @@ class AudioPlayerService extends ChangeNotifier {
       songs = await fetch();
     } catch (e) {
       _log.warning('Could not start $description', e);
-      // Unless the player reported a state meanwhile (a pause, the next
-      // track), which is the current one
-      if (request == _queueRequests &&
-          _playbackState == PlaybackState.loading) {
-        _playbackState = previousState;
+      // Back to what the player does. Not if a later start is still fetching.
+      if (request == _queueRequests && _showsFetch) {
+        _showsFetch = false;
         notifyListeners();
       }
       rethrow;

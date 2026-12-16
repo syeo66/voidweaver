@@ -20,6 +20,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voidweaver/services/cover_art_cache.dart';
 import 'package:voidweaver/services/image_cache_manager.dart';
+import 'package:voidweaver/services/network_config.dart';
 import 'package:voidweaver/services/subsonic_api.dart';
 
 import '../test_helpers/fake_subsonic_server.dart';
@@ -39,12 +40,31 @@ class _NoFileSystem implements FileSystem {
 
 /// A cache manager whose every cover fails at once
 class _FailingManager extends Fake implements CacheManager {
+  int fetches = 0;
+
   @override
   Future<Never> getSingleFile(
     String url, {
     String? key,
     Map<String, String>? headers,
-  }) => Future.error(const SocketException('offline'));
+  }) {
+    fetches++;
+    return Future.error(const SocketException('offline'));
+  }
+}
+
+/// A login the server accepts
+class _Login implements CoverArtLogin {
+  _Login({required this.coverArtTimeout});
+
+  @override
+  final Duration coverArtTimeout;
+  @override
+  bool get hasRejectedCredentials => false;
+  @override
+  String get userAgent => 'voidweaver';
+  @override
+  bool checkRefusal(String body) => false;
 }
 
 /// Serves [bytes] for every URL
@@ -281,6 +301,37 @@ void main() {
       expect(image.cacheKey, api.coverArtCacheKey('al-1', size: 600));
     });
 
+    testWidgets('a cover that failed is fetched again when shown next', (
+      tester,
+    ) async {
+      addTearDown(() => PaintingBinding.instance.imageCache.clear());
+      final failing = _FailingManager();
+      Future<void> show() async {
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Image(
+              image: CoverArtImageProvider(
+                'https://music.example.com/cover',
+                cacheKey: 'failing',
+                cacheManager: failing,
+              ),
+              errorBuilder: (context, error, stack) => const Text('broken'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('broken'), findsOneWidget);
+      }
+
+      await show();
+      expect(failing.fetches, 1);
+
+      await tester.pumpWidget(const SizedBox());
+      await show();
+      expect(failing.fetches, 2);
+    });
+
     group('a cover Flutter\'s image cache holds', () {
       const placeholderKey = Key('placeholder');
       const errorKey = Key('error');
@@ -423,6 +474,89 @@ void main() {
         throwsA(isA<HttpException>()),
       );
       expect(api.credentialsRejected.value, isTrue);
+    });
+
+    group('a server that stalls', () {
+      late HttpServer stalling;
+      final connections = <Socket>[];
+
+      setUp(() async {
+        stalling = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      });
+
+      tearDown(() async {
+        for (final socket in connections) {
+          socket.destroy();
+        }
+        connections.clear();
+        await stalling.close(force: true);
+      });
+
+      CoverArtFileService service() => CoverArtFileService(
+        _Login(coverArtTimeout: const Duration(milliseconds: 200)),
+      );
+
+      String url() => 'http://127.0.0.1:${stalling.port}/cover';
+
+      test('before it answers is given up on', () async {
+        // Accepts the request and never answers
+        stalling.listen((request) {});
+
+        await expectLater(
+          service().get(url()),
+          throwsA(isA<TimeoutException>()),
+        );
+      });
+
+      test('in the middle of a cover is given up on', () async {
+        stalling.listen((request) async {
+          request.response
+            ..headers.contentType = ContentType('image', 'png')
+            ..contentLength = 100;
+          final socket = await request.response.detachSocket();
+          connections.add(socket);
+          socket.add([1, 2, 3]);
+          await socket.flush();
+        });
+
+        final response = await service().get(url());
+        expect(response.statusCode, 200);
+        expect(response.contentLength, 100);
+        await expectLater(
+          response.content,
+          emitsInOrder([
+            [1, 2, 3],
+            emitsError(isA<TimeoutException>()),
+            emitsDone,
+          ]),
+        );
+      });
+
+      test('slowly but steadily sends the whole cover', () async {
+        // Longer than the timeout in all, but never that long without data
+        stalling.listen((request) async {
+          request.response.headers.contentType = ContentType('image', 'png');
+          request.response.bufferOutput = false;
+          for (var i = 0; i < 6; i++) {
+            request.response.add([i]);
+            await request.response.flush();
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+          }
+          await request.response.close();
+        });
+
+        final response = await service().get(url());
+        final bytes = await response.content.expand((chunk) => chunk).toList();
+        expect(bytes, [0, 1, 2, 3, 4, 5]);
+      });
+    });
+
+    test('covers time out after the request timeout of the settings', () {
+      final api = login();
+      expect(api.coverArtTimeout, NetworkConfig.defaultConfig.requestTimeout);
+
+      api.networkConfig = NetworkConfig.slowConfig;
+      expect(api.coverArtTimeout, NetworkConfig.slowConfig.requestTimeout);
     });
 
     test('fetches nothing while the credentials are rejected', () async {

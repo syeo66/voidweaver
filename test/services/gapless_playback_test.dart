@@ -346,6 +346,26 @@ void main() {
       expect(service.playbackState, PlaybackState.playing);
     });
 
+    test('two starts that fail leave the album playing', () async {
+      await playing(albumOf(2));
+      final fetches = [Completer<List<Song>>(), Completer<List<Song>>()];
+      var fetch = 0;
+      when(mockApi.getRandomSongs(any))
+          .thenAnswer((_) => fetches[fetch++].future);
+
+      final first = service.playRandomSongs();
+      final second = service.playRandomSongs();
+      fetches[0].completeError(const SocketException('offline'));
+      await expectLater(first, throwsA(isA<SocketException>()));
+      // The second one is still fetching
+      expect(service.playbackState, PlaybackState.loading);
+
+      fetches[1].completeError(const SocketException('offline'));
+      await expectLater(second, throwsA(isA<SocketException>()));
+      expect(service.playbackState, PlaybackState.playing);
+      expect(player.playing, isTrue);
+    });
+
     test('keeps a state the player reported meanwhile', () async {
       await playing(albumOf(2));
       final songs = Completer<List<Song>>();

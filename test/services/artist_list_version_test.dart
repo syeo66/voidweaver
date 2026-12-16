@@ -39,11 +39,11 @@ void main() {
   int fetches() => server.requestsTo('getArtists').length;
 
   test('an expired list is kept while the library is unscanned', () async {
-    final artists = await api.getArtists();
+    final artists = (await api.getArtists()).data;
     expect(fetches(), 1);
 
     now = now.add(const Duration(minutes: 16));
-    expect(await api.getArtists(), artists);
+    expect((await api.getArtists()).data, artists);
     expect(fetches(), 1);
     expect(server.requestsTo('getScanStatus'), hasLength(2));
   });
@@ -55,6 +55,36 @@ void main() {
     now = now.add(const Duration(minutes: 16));
     await api.getArtists();
     expect(fetches(), 2);
+  });
+
+  test('a refresh fetches a list that has not expired', () async {
+    final artists = (await api.getArtists()).data;
+
+    final refreshed = await api.getArtists(forceRefresh: true);
+    expect(fetches(), 2);
+    expect(refreshed.isStale, isFalse);
+
+    // The list fetched before is the fallback, and says so
+    server.failingEndpoints.add('getArtists');
+    final failed = await api.getArtists(forceRefresh: true);
+    expect(fetches(), 3);
+    expect(failed.isStale, isTrue);
+    expect(failed.data.map((a) => a.id), artists.map((a) => a.id));
+  });
+
+  test('a refresh fetches the albums of an artist again', () async {
+    final artist = (await api.getArtists()).data.first;
+    final albums = (await api.getArtistAlbums(artist.id)).data;
+    await api.getArtistAlbums(artist.id);
+    expect(server.requestsTo('getArtist'), hasLength(1));
+
+    await api.getArtistAlbums(artist.id, forceRefresh: true);
+    expect(server.requestsTo('getArtist'), hasLength(2));
+
+    server.failingEndpoints.add('getArtist');
+    final failed = await api.getArtistAlbums(artist.id, forceRefresh: true);
+    expect(failed.isStale, isTrue);
+    expect(failed.data.map((a) => a.id), albums.map((a) => a.id));
   });
 
   test(

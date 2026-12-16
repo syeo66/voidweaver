@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -23,7 +24,12 @@ class _SearchScreenState extends State<SearchScreen>
     with SingleTickerProviderStateMixin {
   final TextEditingController _searchController = TextEditingController();
   SearchResult? _searchResult;
+  // What _searchResult was searched for, and how many results per type it
+  // may have, see _showMore()
+  String _query = '';
+  int _limit = SubsonicApi.defaultSearchLimit;
   bool _isLoading = false;
+  bool _isLoadingMore = false;
   String _errorMessage = '';
   late TabController _tabController;
   // Runs the search once typing pauses, see _onQueryChanged()
@@ -59,6 +65,8 @@ class _SearchScreenState extends State<SearchScreen>
   Future<void> _performSearch(String query) async {
     _debounce?.cancel();
     final generation = ++_searchGeneration;
+    // One still running is dropped, like an older search
+    _isLoadingMore = false;
     if (query.trim().isEmpty) {
       setState(() {
         _searchResult = null;
@@ -87,6 +95,8 @@ class _SearchScreenState extends State<SearchScreen>
       if (mounted && generation == _searchGeneration) {
         setState(() {
           _searchResult = result;
+          _query = query.trim();
+          _limit = SubsonicApi.defaultSearchLimit;
           _isLoading = false;
         });
       }
@@ -101,6 +111,93 @@ class _SearchScreenState extends State<SearchScreen>
         });
       }
     }
+  }
+
+  static const _maxLimit = 500;
+
+  /// Whether the server may have more than these [results] of one type
+  bool _mayHaveMore(List<Object> results) => results.length >= _limit;
+
+  String _tabLabel(String type, List<Object> results) =>
+      '$type (${results.length}${_mayHaveMore(results) ? '+' : ''})';
+
+  /// Searches for the same again with a higher limit. The results so far
+  /// stay until the answer is there, so the list keeps its place.
+  Future<void> _showMore() async {
+    final api = context.read<AppState>().api;
+    if (api == null || _isLoadingMore) return;
+    final generation = _searchGeneration;
+    final limit = math.min(_limit * 5, _maxLimit);
+    setState(() => _isLoadingMore = true);
+    try {
+      final result = await api.search(_query, limit: limit);
+      if (!mounted || generation != _searchGeneration) return;
+      setState(() {
+        _searchResult = result;
+        _limit = limit;
+        _isLoadingMore = false;
+      });
+    } catch (e) {
+      if (!mounted || generation != _searchGeneration) return;
+      setState(() => _isLoadingMore = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            NetworkErrorHelper.getErrorMessage(e, context: 'Search failed'),
+          ),
+        ),
+      );
+    }
+  }
+
+  /// An [icon] and [text] instead of results. Scrolls: the keyboard leaves
+  /// little room for it in landscape.
+  Widget _buildMessage(IconData icon, String text) {
+    final color = Theme.of(context).colorScheme.onSurfaceVariant;
+    return Center(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 64, color: color),
+            const SizedBox(height: 16),
+            Text(
+              text,
+              style: TextStyle(fontSize: 16, color: color),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// The [results] of one type, and a button for more if there may be some
+  Widget _buildResults<T extends Object>(
+    List<T> results,
+    Widget Function(T result) buildItem,
+  ) {
+    final showMore = _mayHaveMore(results) && _limit < _maxLimit;
+    return ListView.builder(
+      itemCount: results.length + (showMore ? 1 : 0),
+      itemBuilder: (context, index) {
+        if (index < results.length) return buildItem(results[index]);
+        return Padding(
+          padding: const EdgeInsets.all(8),
+          child: Center(
+            child: _isLoadingMore
+                ? const SizedBox(
+                    height: 48,
+                    child: Center(child: _startingIndicator),
+                  )
+                : TextButton(
+                    onPressed: _showMore,
+                    child: const Text('Show more'),
+                  ),
+          ),
+        );
+      },
+    );
   }
 
   /// Plays a tapped [result], showing a spinner on it, and returns to the
@@ -163,45 +260,52 @@ class _SearchScreenState extends State<SearchScreen>
             children: [
               Padding(
                 padding: const EdgeInsets.all(16.0),
-                child: TextField(
-                  controller: _searchController,
-                  decoration: InputDecoration(
-                    hintText: 'Search artists, albums, songs...',
-                    prefixIcon: _isLoading
-                        ? const Padding(
-                            padding: EdgeInsets.all(14.0),
-                            child: SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                          )
-                        : const Icon(Icons.search),
-                    suffixIcon: _searchController.text.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear),
-                            tooltip: 'Clear search',
-                            onPressed: () {
-                              _searchController.clear();
-                              unawaited(_performSearch(''));
-                            },
-                          )
-                        : null,
-                    border: const OutlineInputBorder(),
-                    filled: true,
-                    fillColor: Theme.of(context).colorScheme.surface,
+                // Rebuilt with the text, for the clear button
+                child: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _searchController,
+                  builder: (context, query, _) => TextField(
+                    controller: _searchController,
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      hintText: 'Search artists, albums, songs...',
+                      prefixIcon: _isLoading
+                          ? const Padding(
+                              padding: EdgeInsets.all(14.0),
+                              child: SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                            )
+                          : const Icon(Icons.search),
+                      suffixIcon: query.text.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.clear),
+                              tooltip: 'Clear search',
+                              onPressed: () {
+                                _searchController.clear();
+                                unawaited(_performSearch(''));
+                              },
+                            )
+                          : null,
+                      border: const OutlineInputBorder(),
+                      filled: true,
+                      fillColor: Theme.of(context).colorScheme.surface,
+                    ),
+                    onChanged: _onQueryChanged,
+                    onSubmitted: _performSearch,
                   ),
-                  onChanged: _onQueryChanged,
-                  onSubmitted: _performSearch,
                 ),
               ),
               if (_searchResult != null && _searchResult!.isNotEmpty)
                 TabBar(
                   controller: _tabController,
                   tabs: [
-                    Tab(text: 'Artists (${_searchResult!.artists.length})'),
-                    Tab(text: 'Albums (${_searchResult!.albums.length})'),
-                    Tab(text: 'Songs (${_searchResult!.songs.length})'),
+                    Tab(text: _tabLabel('Artists', _searchResult!.artists)),
+                    Tab(text: _tabLabel('Albums', _searchResult!.albums)),
+                    Tab(text: _tabLabel('Songs', _searchResult!.songs)),
                   ],
                 ),
             ],
@@ -225,50 +329,14 @@ class _SearchScreenState extends State<SearchScreen>
     }
 
     if (_searchResult == null) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.search,
-              size: 64,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-            SizedBox(height: 16),
-            Text(
-              'Enter a search term to find artists, albums, and songs',
-              style: TextStyle(
-                fontSize: 16,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-              textAlign: TextAlign.center,
-            ),
-          ],
-        ),
+      return _buildMessage(
+        Icons.search,
+        'Enter a search term to find artists, albums, and songs',
       );
     }
 
     if (_searchResult!.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.search_off,
-              size: 64,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-            SizedBox(height: 16),
-            Text(
-              'No results found',
-              style: TextStyle(
-                fontSize: 16,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-      );
+      return _buildMessage(Icons.search_off, 'No results found');
     }
 
     return TabBarView(
@@ -279,98 +347,26 @@ class _SearchScreenState extends State<SearchScreen>
 
   Widget _buildArtistsList() {
     if (_searchResult!.artists.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.person_search,
-              size: 64,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-            SizedBox(height: 16),
-            Text(
-              'No artists found',
-              style: TextStyle(
-                fontSize: 16,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-      );
+      return _buildMessage(Icons.person_search, 'No artists found');
     }
 
-    return ListView.builder(
-      itemCount: _searchResult!.artists.length,
-      itemBuilder: (context, index) {
-        return _buildArtistItem(_searchResult!.artists[index]);
-      },
-    );
+    return _buildResults(_searchResult!.artists, _buildArtistItem);
   }
 
   Widget _buildAlbumsList() {
     if (_searchResult!.albums.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.album,
-              size: 64,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-            SizedBox(height: 16),
-            Text(
-              'No albums found',
-              style: TextStyle(
-                fontSize: 16,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-      );
+      return _buildMessage(Icons.album, 'No albums found');
     }
 
-    return ListView.builder(
-      itemCount: _searchResult!.albums.length,
-      itemBuilder: (context, index) {
-        return _buildAlbumItem(_searchResult!.albums[index]);
-      },
-    );
+    return _buildResults(_searchResult!.albums, _buildAlbumItem);
   }
 
   Widget _buildSongsList() {
     if (_searchResult!.songs.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.music_note,
-              size: 64,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-            SizedBox(height: 16),
-            Text(
-              'No songs found',
-              style: TextStyle(
-                fontSize: 16,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-      );
+      return _buildMessage(Icons.music_note, 'No songs found');
     }
 
-    return ListView.builder(
-      itemCount: _searchResult!.songs.length,
-      itemBuilder: (context, index) {
-        return _buildSongItem(_searchResult!.songs[index]);
-      },
-    );
+    return _buildResults(_searchResult!.songs, _buildSongItem);
   }
 
   Widget _buildArtistItem(Artist artist) {

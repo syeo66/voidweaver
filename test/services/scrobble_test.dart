@@ -109,6 +109,37 @@ void main() {
       ).called(1);
     });
 
+    test('counts the song playing while another album is fetched', () async {
+      final song = Song(
+        id: 'song1',
+        title: 'Test Song',
+        artist: 'Test Artist',
+        album: 'Test Album',
+        duration: 240,
+      );
+      mockAudioPlayer.simulateDurationChange(const Duration(seconds: 240));
+      await audioPlayerService.playAlbum(
+        Album(id: 'al1', name: 'One', artist: 'A', songs: [song]),
+      );
+      await settle();
+
+      // A slow server: the album's songs don't arrive while the song plays
+      final fetch = Completer<Album>();
+      when(mockApi.getAlbum('al2')).thenAnswer((_) => fetch.future);
+      final start = audioPlayerService.playAlbum(
+        Album(id: 'al2', name: 'Two', artist: 'A'),
+      );
+      mockAudioPlayer.simulatePlayingTo(const Duration(seconds: 130));
+      await settle();
+
+      verify(
+        mockApi.scrobbleSubmission('song1', playedAt: anyNamed('playedAt')),
+      ).called(1);
+
+      fetch.completeError(const SubsonicException(0, 'busy'));
+      await expectLater(start, throwsA(isA<SubsonicException>()));
+    });
+
     test('should scrobble song when it reaches 50% progress', () async {
       // Create a test album with a 4-minute song
       final album = Album(

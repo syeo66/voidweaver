@@ -135,6 +135,10 @@ class SubsonicApi implements CoverArtLogin {
   String get userAgent =>
       appVersion == null ? clientName : '$clientName/$appVersion';
 
+  @override
+  Duration get coverArtTimeout =>
+      _networkConfig.getTimeoutForRequestType(NetworkRequestType.general);
+
   /// Uses [password] for every request from now on, for a password changed
   /// on the server. The caller has checked it (see [ping]), so
   /// [credentialsRejected] is cleared. URLs made before (see [getStreamUrl])
@@ -559,19 +563,22 @@ class SubsonicApi implements CoverArtLogin {
     _log.info('Scrobble submission sent for song: $songId');
   }
 
+  /// Results per type of a [search] that doesn't ask for more
+  static const defaultSearchLimit = 20;
+
   /// Searches for artists, albums, and songs.
-  /// Returns a SearchResult containing separate lists for each type.
+  /// Returns a SearchResult containing separate lists for each type, each
+  /// with at most [limit] entries: the server doesn't tell whether it has
+  /// more.
   Future<SearchResult> search(
     String query, {
-    int artistCount = 20,
-    int albumCount = 20,
-    int songCount = 20,
+    int limit = defaultSearchLimit,
   }) async {
     final params = {
       'query': query,
-      'artistCount': artistCount.toString(),
-      'albumCount': albumCount.toString(),
-      'songCount': songCount.toString(),
+      'artistCount': '$limit',
+      'albumCount': '$limit',
+      'songCount': '$limit',
     };
     return await _cache.getOrFetch<SearchResult>(
       'search3',
@@ -585,9 +592,12 @@ class SubsonicApi implements CoverArtLogin {
   }
 
   /// Gets all artists from the server.
-  /// Returns a list of Artist objects ordered alphabetically.
-  Future<List<Artist>> getArtists() async {
-    return await _cache.getOrFetch<List<Artist>>(
+  /// Returns a list of Artist objects ordered alphabetically. With
+  /// [forceRefresh] and for a failed fetch, see [getAlbumList].
+  Future<CacheResult<List<Artist>>> getArtists({
+    bool forceRefresh = false,
+  }) async {
+    return await _cache.getOrFetchResult<List<Artist>>(
       'getArtists',
       // Not the key of the cached lists sorted by plain name (articles and
       // accents included), which would otherwise stay until the next scan
@@ -600,6 +610,7 @@ class SubsonicApi implements CoverArtLogin {
       ),
       cacheDuration: const Duration(minutes: 15),
       usePersistentCache: true,
+      forceRefresh: forceRefresh,
       toJson: (artists) => artists.map((a) => a.toJson()).toList(),
       fromJson: (json) => (json as List<dynamic>)
           .map((a) => Artist.fromJson(a as Map<String, dynamic>))
@@ -633,14 +644,19 @@ class SubsonicApi implements CoverArtLogin {
   }
 
   /// Gets all albums for a specific artist.
-  /// Returns a list of Album objects for the given artist ID.
-  Future<List<Album>> getArtistAlbums(String artistId) async {
-    return await _cache.getOrFetch<List<Album>>(
+  /// Returns a list of Album objects for the given artist ID. With
+  /// [forceRefresh] and for a failed fetch, see [getAlbumList].
+  Future<CacheResult<List<Album>>> getArtistAlbums(
+    String artistId, {
+    bool forceRefresh = false,
+  }) async {
+    return await _cache.getOrFetchResult<List<Album>>(
       'getArtist',
       {'id': artistId},
       () async => albumsFromXml(
         await _makeRequest('getArtist', params: {'id': artistId}),
       ),
+      forceRefresh: forceRefresh,
       cacheDuration: const Duration(minutes: 10),
       usePersistentCache: true,
       toJson: _albumsToJson,
