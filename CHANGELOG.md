@@ -11,6 +11,8 @@ each release. A release with nothing a user would notice says so.
 
 ## Unreleased
 
+## 1.3.19 - 2026-12-16
+
 - Fixed: tapping two albums (or Random) one after the other while neither could be loaded, e.g. offline, left the player showing "loading" while the music went on, and the songs heard from then on weren't scrobbled, so subsoxy could take them for skips. What you hear while another album is loading counts now, too.
 - Fixed: a cover that couldn't be loaded once (offline, or after the password changed) stayed broken until the app was restarted. It's loaded again the next time it's shown.
 - Fixed: Back on an artist's albums in the Artists tab closed the app; it goes back to the artists now.
