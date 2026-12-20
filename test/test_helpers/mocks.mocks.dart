@@ -295,6 +295,27 @@ class MockSubsonicApi extends _i1.Mock implements _i8.SubsonicApi {
       ) as _i10.Future<void>);
 
   @override
+  _i10.Future<bool> supportsPlaybackReport() => (super.noSuchMethod(
+    Invocation.method(#supportsPlaybackReport, []),
+    returnValue: _i10.Future<bool>.value(false),
+  ) as _i10.Future<bool>);
+
+  @override
+  _i10.Future<void> reportPlayback(
+    String? songId, {
+    required _i8.PlaybackReportState? state,
+    required Duration? position,
+  }) => (super.noSuchMethod(
+    Invocation.method(
+      #reportPlayback,
+      [songId],
+      {#state: state, #position: position},
+    ),
+    returnValue: _i10.Future<void>.value(),
+    returnValueForMissingStub: _i10.Future<void>.value(),
+  ) as _i10.Future<void>);
+
+  @override
   _i10.Future<_i6.SearchResult> search(String? query, {int? limit = 20}) =>
       (super.noSuchMethod(
         Invocation.method(#search, [query], {#limit: limit}),

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:xml/xml.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:voidweaver/services/network_config.dart';
 import 'package:voidweaver/services/subsonic_api.dart';
@@ -33,6 +34,39 @@ void main() {
       addTearDown(api.dispose);
 
       expect(api.userAgent, 'voidweaver');
+    });
+
+    test('finds an extension listed with its name as attribute or element', () {
+      XmlDocument parse(String body) => SubsonicApi.parseResponse(
+        '<subsonic-response status="ok" version="1.16.1">$body'
+        '</subsonic-response>',
+      );
+
+      expect(
+        SubsonicApi.hasExtension(
+          parse('<openSubsonicExtensions name="playbackReport" versions="1"/>'),
+          'playbackReport',
+        ),
+        isTrue,
+      );
+      expect(
+        SubsonicApi.hasExtension(
+          parse(
+            '<openSubsonicExtensions><name>playbackReport</name>'
+            '<versions>1</versions></openSubsonicExtensions>',
+          ),
+          'playbackReport',
+        ),
+        isTrue,
+      );
+      expect(
+        SubsonicApi.hasExtension(
+          parse('<openSubsonicExtensions name="songLyrics" versions="1"/>'),
+          'playbackReport',
+        ),
+        isFalse,
+      );
+      expect(SubsonicApi.hasExtension(parse(''), 'playbackReport'), isFalse);
     });
 
     group('against the fake server', () {
@@ -68,6 +102,77 @@ void main() {
         expect(sent[0].params, containsPair('time', '1794697507123'));
         expect(sent[1].params.containsKey('time'), isFalse);
         expect(server.scrobbles.first.time!.toUtc(), startedAt);
+      });
+
+      test('a pause is reported as a status, not a play', () async {
+        final api = SubsonicApi(
+          serverUrl: server.url,
+          username: 'alice',
+          password: 'secret',
+        );
+        addTearDown(api.dispose);
+
+        expect(await api.supportsPlaybackReport(), isTrue);
+        await api.reportPlayback(
+          's-1',
+          state: PlaybackReportState.paused,
+          position: const Duration(seconds: 3, milliseconds: 250),
+        );
+
+        final report = server.playbackReports.single;
+        expect(report.songId, 's-1');
+        expect(report.state, 'paused');
+        expect(report.position, const Duration(milliseconds: 3250));
+        // Navidrome would count a play twice otherwise
+        expect(report.ignoreScrobble, isTrue);
+        expect(server.scrobbles, isEmpty);
+      });
+
+      test('asks the server for playbackReport once', () async {
+        final api = SubsonicApi(
+          serverUrl: server.url,
+          username: 'alice',
+          password: 'secret',
+        );
+        addTearDown(api.dispose);
+
+        await api.supportsPlaybackReport();
+        await api.supportsPlaybackReport();
+
+        expect(server.requestsTo('getOpenSubsonicExtensions'), hasLength(1));
+      });
+
+      test('a server without the extension is remembered as such', () async {
+        server.playbackReportEnabled = false;
+        final api = SubsonicApi(
+          serverUrl: server.url,
+          username: 'alice',
+          password: 'secret',
+        );
+        addTearDown(api.dispose);
+
+        expect(await api.supportsPlaybackReport(), isFalse);
+        expect(await api.supportsPlaybackReport(), isFalse);
+
+        expect(server.requestsTo('getOpenSubsonicExtensions'), hasLength(1));
+      });
+
+      test('a server that failed to answer is asked again', () async {
+        server.failingEndpoints.add('getOpenSubsonicExtensions');
+        final api = SubsonicApi(
+          serverUrl: server.url,
+          username: 'alice',
+          password: 'secret',
+        );
+        addTearDown(api.dispose);
+
+        await expectLater(
+          api.supportsPlaybackReport(),
+          throwsA(isA<SubsonicException>()),
+        );
+        server.failingEndpoints.clear();
+
+        expect(await api.supportsPlaybackReport(), isTrue);
       });
 
       test('is sent with API requests and ReplayGain reads', () async {

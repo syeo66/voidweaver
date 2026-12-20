@@ -51,6 +51,11 @@ class SubsonicException implements Exception {
   String toString() => message;
 }
 
+/// What [SubsonicApi.reportPlayback] says a song is doing. OpenSubsonic also
+/// has `starting` and `stopped`, which the app doesn't send: plays are
+/// counted by scrobbling, and a server drops a paused song by itself.
+enum PlaybackReportState { playing, paused }
+
 class SubsonicApi implements CoverArtLogin {
   final String serverUrl;
   final String username;
@@ -561,6 +566,68 @@ class SubsonicApi implements CoverArtLogin {
 
     await _makeRequest('scrobble', params: params, retry: false);
     _log.info('Scrobble submission sent for song: $songId');
+  }
+
+  bool? _playbackReportSupported;
+
+  /// Whether the server has OpenSubsonic's `playbackReport` extension, i.e.
+  /// [reportPlayback]. Asked once per login and remembered; a server that
+  /// doesn't know `getOpenSubsonicExtensions` (code 70 and the like) is
+  /// remembered as without it. Throws when the server can't be asked (no
+  /// connection, rejected credentials, a generic server error), which isn't
+  /// remembered.
+  Future<bool> supportsPlaybackReport() async {
+    final known = _playbackReportSupported;
+    if (known != null) return known;
+    final bool supported;
+    try {
+      final doc = await _makeRequest('getOpenSubsonicExtensions', retry: false);
+      supported = hasExtension(doc, 'playbackReport');
+    } on SubsonicException catch (e) {
+      if (e.isAuthError || e.isGenericError) rethrow;
+      _playbackReportSupported = false;
+      return false;
+    }
+    _playbackReportSupported = supported;
+    _log.info('Server supports playbackReport: $supported');
+    return supported;
+  }
+
+  /// Whether the `getOpenSubsonicExtensions` response [doc] lists the
+  /// extension [name]. The name is read as an attribute or as a child element,
+  /// since the spec only shows the JSON form.
+  @visibleForTesting
+  static bool hasExtension(XmlDocument doc, String name) => doc
+      .findAllElements('openSubsonicExtensions')
+      .any(
+        (e) =>
+            e.getAttribute('name') == name ||
+            e.getElement('name')?.innerText.trim() == name,
+      );
+
+  /// Tells the server that [songId] is [state] at [position]: the pause
+  /// signal the classic `scrobble` doesn't have. Needs
+  /// [supportsPlaybackReport]. `ignoreScrobble` keeps it a status update:
+  /// plays are still counted by [scrobbleSubmission] only, or Navidrome
+  /// would count both. Throws on failure; use [ScrobbleQueue] rather than
+  /// calling this directly.
+  Future<void> reportPlayback(
+    String songId, {
+    required PlaybackReportState state,
+    required Duration position,
+  }) async {
+    await _makeRequest(
+      'reportPlayback',
+      params: {
+        'mediaId': songId,
+        'mediaType': 'song',
+        'positionMs': position.inMilliseconds.toString(),
+        'state': state.name,
+        'ignoreScrobble': 'true',
+      },
+      retry: false,
+    );
+    _log.fine('Playback report sent for song $songId: ${state.name}');
   }
 
   /// Results per type of a [search] that doesn't ask for more

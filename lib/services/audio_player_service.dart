@@ -79,6 +79,9 @@ class AudioPlayerService extends ChangeNotifier {
   // being fetched, see _startQueue(). Apart from [_playbackState], which the
   // current queue keeps meanwhile: it plays on, and what's heard of it counts.
   bool _showsFetch = false;
+  // Whether the server was told that the current play is paused, see
+  // _reportPauseChange()
+  bool _pauseReported = false;
   int _currentIndex = 0;
   // Changes several times a second, so it has its own listenable ([position])
   // instead of notifying the service's listeners
@@ -307,13 +310,48 @@ class AudioPlayerService extends ChangeNotifier {
         case ProcessingState.ready:
           // The player keeps `playing` true while buffering and on
           // completion, so ready + not playing is always a pause
-          _playbackState = state.playing
+          final next = state.playing
               ? PlaybackState.playing
               : PlaybackState.paused;
+          _reportPauseChange(_playbackState, next);
+          _playbackState = next;
           break;
       }
       notifyListeners();
     });
+  }
+
+  /// Tells the server about a pause, and about the resume after it: the
+  /// pause alone would leave the song paused there until it's dropped, 30
+  /// minutes later on Navidrome. Whatever pauses the player counts (the
+  /// button, headphones, audio focus, the sleep timer), but only a song that
+  /// is playing, and only its own resume: a song restored from the last
+  /// session has told the server nothing yet, and a skip while paused starts
+  /// a new play with its own "now playing" ([_setCurrentTrack()]).
+  void _reportPauseChange(PlaybackState from, PlaybackState to) {
+    final song = _currentSong;
+    if (song == null || !_listening.hasStarted) return;
+    if (from == PlaybackState.playing && to == PlaybackState.paused) {
+      _pauseReported = true;
+      unawaited(
+        _scrobbleQueue.reportPlayback(
+          song.id,
+          PlaybackReportState.paused,
+          _currentPosition,
+        ),
+      );
+    } else if (to == PlaybackState.playing && _pauseReported) {
+      // Not only from paused: a seek while paused buffers, so playing comes
+      // from loading
+      _pauseReported = false;
+      unawaited(
+        _scrobbleQueue.reportPlayback(
+          song.id,
+          PlaybackReportState.playing,
+          _currentPosition,
+        ),
+      );
+    }
   }
 
   void _onPosition(Duration position) {
@@ -637,6 +675,7 @@ class AudioPlayerService extends ChangeNotifier {
     _currentIndex = index;
     _currentSong = _playlist[index];
     _currentPosition = position;
+    _pauseReported = false;
     // A restored song starts once it's resumed, see play()
     _listening.startPlay(
       position,

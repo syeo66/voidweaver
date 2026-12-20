@@ -36,6 +36,18 @@ class _SynchronousPreferencesStore extends InMemorySharedPreferencesStore {
   }
 }
 
+class _CountingPreferencesStore extends _SynchronousPreferencesStore {
+  _CountingPreferencesStore() : super.empty();
+
+  int removes = 0;
+
+  @override
+  Future<bool> remove(String key) {
+    removes++;
+    return super.remove(key);
+  }
+}
+
 void _setMockPreferences(Map<String, Object> values) {
   final prefixed = <String, Object>{
     for (final entry in values.entries)
@@ -1573,6 +1585,338 @@ void main() {
       async.flushMicrotasks();
 
       expect(submitted, 0);
+    });
+  });
+
+  group('ScrobbleQueue playback reports', () {
+    late MockSubsonicApi mockApi;
+    late ScrobbleQueue queue;
+    final reports = <(String, PlaybackReportState, Duration)>[];
+    // What "now playing" takes to send: a request in flight
+    var nowPlayingTakes = Duration.zero;
+
+    /// Lets the queue send what it can. Well short of the first retry (30 s).
+    void settle(FakeAsync async) => async.elapse(const Duration(seconds: 1));
+
+    setUp(() {
+      mockApi = newMockApi();
+      _setMockPreferences({});
+      reports.clear();
+      nowPlayingTakes = Duration.zero;
+      when(mockApi.supportsPlaybackReport()).thenAnswer((_) async => true);
+      when(
+        mockApi.reportPlayback(
+          any,
+          state: anyNamed('state'),
+          position: anyNamed('position'),
+        ),
+      ).thenAnswer((call) async {
+        reports.add((
+          call.positionalArguments.first as String,
+          call.namedArguments[#state] as PlaybackReportState,
+          call.namedArguments[#position] as Duration,
+        ));
+      });
+      when(mockApi.scrobbleNowPlaying(any, startedAt: anyNamed('startedAt')))
+          .thenAnswer((_) => Future.delayed(nowPlayingTakes));
+      queue = ScrobbleQueue(mockApi);
+    });
+
+    tearDown(() => queue.dispose());
+
+    testInFakeTime('reports a pause with the song and position', (async) {
+      awaitFake(async, queue.initialize());
+
+      awaitFake(
+        async,
+        queue.reportPlayback(
+          'song1',
+          PlaybackReportState.paused,
+          const Duration(seconds: 42),
+        ),
+      );
+      settle(async);
+
+      expect(reports, [
+        ('song1', PlaybackReportState.paused, const Duration(seconds: 42)),
+      ]);
+    });
+
+    testInFakeTime('sends nothing to a server without the extension', (async) {
+      when(mockApi.supportsPlaybackReport()).thenAnswer((_) async => false);
+      awaitFake(async, queue.initialize());
+
+      awaitFake(
+        async,
+        queue.reportPlayback(
+          'song1',
+          PlaybackReportState.paused,
+          Duration.zero,
+        ),
+      );
+      settle(async);
+
+      expect(reports, isEmpty);
+      verifyNever(
+        mockApi.reportPlayback(
+          any,
+          state: anyNamed('state'),
+          position: anyNamed('position'),
+        ),
+      );
+    });
+
+    testInFakeTime('a failing report is dropped and blocks nothing', (async) {
+      when(
+        mockApi.reportPlayback(
+          any,
+          state: anyNamed('state'),
+          position: anyNamed('position'),
+        ),
+      ).thenThrow(Exception('offline'));
+      awaitFake(async, queue.initialize());
+
+      awaitFake(
+        async,
+        queue.reportPlayback(
+          'song1',
+          PlaybackReportState.paused,
+          Duration.zero,
+        ),
+      );
+      settle(async);
+      expect(queue.retryScheduled, isFalse);
+
+      awaitFake(async, queue.queueNowPlaying('song2'));
+      settle(async);
+      verify(
+        mockApi.scrobbleNowPlaying('song2', startedAt: anyNamed('startedAt')),
+      ).called(1);
+      verify(
+        mockApi.reportPlayback(
+          any,
+          state: anyNamed('state'),
+          position: anyNamed('position'),
+        ),
+      ).called(1);
+    });
+
+    testInFakeTime('waits for the requests queued before it', (async) {
+      final order = <String>[];
+      when(mockApi.scrobbleNowPlaying(any, startedAt: anyNamed('startedAt')))
+          .thenAnswer((_) async {
+            await Future<void>.delayed(const Duration(milliseconds: 300));
+            order.add('now playing');
+          });
+      when(
+        mockApi.reportPlayback(
+          any,
+          state: anyNamed('state'),
+          position: anyNamed('position'),
+        ),
+      ).thenAnswer((_) async => order.add('report'));
+      awaitFake(async, queue.initialize());
+
+      awaitFake(async, queue.queueNowPlaying('song1'));
+      awaitFake(
+        async,
+        queue.reportPlayback(
+          'song1',
+          PlaybackReportState.paused,
+          Duration.zero,
+        ),
+      );
+      settle(async);
+
+      expect(order, ['now playing', 'report']);
+    });
+
+    testInFakeTime('only the latest report is sent', (async) {
+      nowPlayingTakes = const Duration(milliseconds: 300);
+      awaitFake(async, queue.initialize());
+      awaitFake(async, queue.queueNowPlaying('song1'));
+
+      for (final state in [
+        PlaybackReportState.paused,
+        PlaybackReportState.playing,
+      ]) {
+        awaitFake(
+          async,
+          queue.reportPlayback('song1', state, const Duration(seconds: 10)),
+        );
+      }
+      settle(async);
+
+      expect(reports.map((r) => r.$2), [PlaybackReportState.playing]);
+    });
+
+    testInFakeTime('a resume right after a pause is sent after it', (async) {
+      // The pause is in flight when the resume is reported
+      when(
+        mockApi.reportPlayback(
+          any,
+          state: anyNamed('state'),
+          position: anyNamed('position'),
+        ),
+      ).thenAnswer((call) async {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        reports.add((
+          call.positionalArguments.first as String,
+          call.namedArguments[#state] as PlaybackReportState,
+          call.namedArguments[#position] as Duration,
+        ));
+      });
+      awaitFake(async, queue.initialize());
+      awaitFake(
+        async,
+        queue.reportPlayback(
+          'song1',
+          PlaybackReportState.paused,
+          Duration.zero,
+        ),
+      );
+      async.elapse(const Duration(milliseconds: 100));
+
+      awaitFake(
+        async,
+        queue.reportPlayback(
+          'song1',
+          PlaybackReportState.playing,
+          const Duration(seconds: 1),
+        ),
+      );
+      settle(async);
+
+      expect(reports.map((r) => r.$2), [
+        PlaybackReportState.paused,
+        PlaybackReportState.playing,
+      ]);
+    });
+
+    testInFakeTime('a report leaves the stored queue alone', (async) {
+      // Each write to the preferences rewrites their whole file on Android
+      final store = _CountingPreferencesStore();
+      SharedPreferencesStorePlatform.instance = store;
+      SharedPreferences.resetStatic();
+      awaitFake(async, queue.initialize());
+      final before = store.removes;
+
+      awaitFake(
+        async,
+        queue.reportPlayback(
+          'song1',
+          PlaybackReportState.paused,
+          Duration.zero,
+        ),
+      );
+      settle(async);
+
+      expect(reports, hasLength(1));
+      expect(store.removes, before);
+    });
+
+    testInFakeTime('a new song drops the report of the last one', (async) {
+      nowPlayingTakes = const Duration(milliseconds: 300);
+      awaitFake(async, queue.initialize());
+      awaitFake(async, queue.queueNowPlaying('song1'));
+      awaitFake(
+        async,
+        queue.reportPlayback(
+          'song1',
+          PlaybackReportState.paused,
+          Duration.zero,
+        ),
+      );
+
+      awaitFake(async, queue.queueNowPlaying('song2'));
+      settle(async);
+
+      expect(reports, isEmpty);
+    });
+
+    testInFakeTime('a report that waited too long is dropped', (async) {
+      // The queue is blocked: the server can't be reached
+      when(mockApi.scrobbleSubmission(any, playedAt: anyNamed('playedAt')))
+          .thenThrow(Exception('offline'));
+      queue.dispose();
+      final start = DateTime(2026, 1, 1);
+      queue = ScrobbleQueue(mockApi, clock: () => start.add(async.elapsed));
+      awaitFake(async, queue.initialize());
+      awaitFake(
+        async,
+        queue.queueSubmission('song1', playedAt: DateTime.now()),
+      );
+      awaitFake(
+        async,
+        queue.reportPlayback(
+          'song1',
+          PlaybackReportState.paused,
+          Duration.zero,
+        ),
+      );
+
+      // The network is back after a minute
+      async.elapse(const Duration(minutes: 1));
+      reset(mockApi);
+      when(mockApi.hasRejectedCredentials).thenReturn(false);
+      when(mockApi.supportsPlaybackReport()).thenAnswer((_) async => true);
+      when(mockApi.scrobbleSubmission(any, playedAt: anyNamed('playedAt')))
+          .thenAnswer((_) async {});
+      queue.networkAvailable();
+      settle(async);
+
+      expect(queue.queueSize, 0);
+      verifyNever(
+        mockApi.reportPlayback(
+          any,
+          state: anyNamed('state'),
+          position: anyNamed('position'),
+        ),
+      );
+    });
+
+    testInFakeTime('a resume is reported at the position it has reached', (
+      async,
+    ) {
+      nowPlayingTakes = const Duration(seconds: 2);
+      queue.dispose();
+      final start = DateTime(2026, 1, 1);
+      queue = ScrobbleQueue(mockApi, clock: () => start.add(async.elapsed));
+      awaitFake(async, queue.initialize());
+      awaitFake(async, queue.queueNowPlaying('song1'));
+      awaitFake(
+        async,
+        queue.reportPlayback(
+          'song1',
+          PlaybackReportState.playing,
+          const Duration(seconds: 10),
+        ),
+      );
+
+      async.elapse(const Duration(seconds: 5));
+
+      expect(
+        reports.single.$3,
+        greaterThanOrEqualTo(const Duration(seconds: 11)),
+      );
+    });
+
+    testInFakeTime('holds reports while the credentials are rejected', (async) {
+      when(mockApi.hasRejectedCredentials).thenReturn(true);
+      awaitFake(async, queue.initialize());
+
+      awaitFake(
+        async,
+        queue.reportPlayback(
+          'song1',
+          PlaybackReportState.paused,
+          Duration.zero,
+        ),
+      );
+      settle(async);
+
+      expect(reports, isEmpty);
+      verifyNever(mockApi.supportsPlaybackReport());
     });
   });
 }

@@ -60,6 +60,24 @@ class FakeScrobble {
   String toString() => '${submission ? 'play' : 'now playing'} $songId';
 }
 
+/// A pause or resume the server received through `reportPlayback`
+class FakePlaybackReport {
+  final String songId;
+  final String state;
+  final Duration position;
+  final bool ignoreScrobble;
+
+  const FakePlaybackReport(
+    this.songId, {
+    required this.state,
+    required this.position,
+    required this.ignoreScrobble,
+  });
+
+  @override
+  String toString() => '$state $songId at ${position.inMilliseconds} ms';
+}
+
 /// A Subsonic server over HTTPS on localhost for tests, answering like
 /// Navidrome: XML responses, errors as HTTP 200 with `status="failed"`,
 /// token authentication, range requests for `stream` and `download`.
@@ -72,7 +90,8 @@ class FakeScrobble {
 /// tool/fake_server_cert.sh.
 ///
 /// Endpoints: ping, getAlbumList2, getAlbum, getArtists, getArtist, search3,
-/// getRandomSongs, getScanStatus, scrobble, stream (a WAV tone per song),
+/// getRandomSongs, getScanStatus, scrobble, getOpenSubsonicExtensions,
+/// reportPlayback, stream (a WAV tone per song),
 /// download (the same WAV, see [downloadsEnabled]), getCoverArt (a PNG).
 class FakeSubsonicServer {
   FakeSubsonicServer({
@@ -128,6 +147,14 @@ class FakeSubsonicServer {
 
   /// Every scrobble received, oldest first
   final List<FakeScrobble> scrobbles = [];
+
+  /// Whether the server lists OpenSubsonic's `playbackReport` extension.
+  /// Without it `getOpenSubsonicExtensions` answers like a server that
+  /// doesn't have the endpoint (code 70).
+  bool playbackReportEnabled = true;
+
+  /// Every `reportPlayback` received, oldest first
+  final List<FakePlaybackReport> playbackReports = [];
 
   HttpServer? _server;
   final _random = Random(1);
@@ -223,6 +250,16 @@ class FakeSubsonicServer {
           );
         case 'scrobble':
           return _scrobble(response, params);
+        case 'getOpenSubsonicExtensions':
+          if (!playbackReportEnabled) {
+            return _xmlError(response, 70, 'Unknown endpoint: $endpoint');
+          }
+          return _xml(
+            response,
+            '<openSubsonicExtensions name="playbackReport" versions="1"/>',
+          );
+        case 'reportPlayback':
+          return _reportPlayback(response, params);
         case 'stream':
           if (streamDelay > Duration.zero) {
             await Future<void>.delayed(streamDelay);
@@ -367,6 +404,31 @@ class FakeSubsonicServer {
       response,
       '<searchResult3>${artists.join()}${found.join()}${songs.join()}</searchResult3>',
     );
+  }
+
+  void _reportPlayback(HttpResponse response, Map<String, String> params) {
+    final id = params['mediaId'];
+    final state = params['state'];
+    final position = int.tryParse(params['positionMs'] ?? '');
+    if (!playbackReportEnabled) {
+      return _xmlError(response, 70, 'Unknown endpoint: reportPlayback');
+    }
+    if (id == null ||
+        params['mediaType'] != 'song' ||
+        position == null ||
+        !const {'starting', 'playing', 'paused', 'stopped'}.contains(state)) {
+      return _xmlError(response, 10, 'Required parameter is missing');
+    }
+    if (_albumOf(id) == null) return _xmlError(response, 70, 'Song not found');
+    playbackReports.add(
+      FakePlaybackReport(
+        id,
+        state: state!,
+        position: Duration(milliseconds: position),
+        ignoreScrobble: params['ignoreScrobble'] == 'true',
+      ),
+    );
+    _xml(response, '');
   }
 
   void _scrobble(HttpResponse response, Map<String, String> params) {

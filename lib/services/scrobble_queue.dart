@@ -9,6 +9,16 @@ import 'subsonic_api.dart';
 
 final _log = Logger('scrobble');
 
+/// A pause or resume waiting to be sent, see [ScrobbleQueue.reportPlayback]
+class _PlaybackReport {
+  final String songId;
+  final PlaybackReportState state;
+  final Duration position;
+  final DateTime at;
+
+  const _PlaybackReport(this.songId, this.state, this.position, this.at);
+}
+
 /// Type of scrobble operation
 enum ScrobbleType { nowPlaying, submission }
 
@@ -74,6 +84,8 @@ class ScrobbleQueue {
   // How far the stored list has been sent, see _saveProgress()
   static const String _progressKey = 'scrobble_queue_sent';
   static const Duration _maxAge = Duration(days: 7); // Drop old requests
+  // How long a pause or resume may wait for the queue before it's stale
+  static const Duration _reportMaxAge = Duration(seconds: 30);
   // How long a request that fails with a generic server error is kept
   static const Duration _genericRetryWindow = Duration(hours: 1);
 
@@ -91,6 +103,8 @@ class ScrobbleQueue {
   late Duration _retryDelay = _initialRetryDelay;
   bool _isProcessing = false;
   bool _disposed = false;
+  // The latest pause or resume not sent yet, see reportPlayback()
+  _PlaybackReport? _report;
   // The request that last failed with a generic server error, and since when
   ScrobbleRequest? _genericFailing;
   DateTime? _genericFailingSince;
@@ -148,9 +162,53 @@ class ScrobbleQueue {
     );
   }
 
+  /// Reports that [songId] was paused or resumed at [position], if the
+  /// server can take it ([SubsonicApi.supportsPlaybackReport]); otherwise
+  /// nothing is sent.
+  ///
+  /// Unlike the scrobbles this is a status, not a record: it isn't stored,
+  /// not retried, and only the latest is kept. It goes out once the queue is
+  /// empty, so it never overtakes a "now playing" or play still waiting, and
+  /// is dropped if it waited longer than [_reportMaxAge] (the song has moved
+  /// on by then) or if a newer "now playing" was queued meanwhile.
+  Future<void> reportPlayback(
+    String songId,
+    PlaybackReportState state,
+    Duration position,
+  ) async {
+    if (_disposed) return;
+    _report = _PlaybackReport(songId, state, position, _clock());
+    if (!_isProcessing) unawaited(_processQueue());
+  }
+
+  /// Sends the pending report, if it's still current. Never throws: a report
+  /// that fails is dropped.
+  Future<void> _sendReport() async {
+    final report = _report;
+    _report = null;
+    if (report == null || _disposed) return;
+    final age = _clock().difference(report.at);
+    if (age > _reportMaxAge || _api.hasRejectedCredentials) return;
+    try {
+      if (!await _api.supportsPlaybackReport()) return;
+      await _api.reportPlayback(
+        report.songId,
+        state: report.state,
+        // A resumed song went on playing since
+        position: report.state == PlaybackReportState.playing
+            ? report.position + age
+            : report.position,
+      );
+    } catch (e) {
+      _log.warning('Could not report ${report.state.name}', e);
+    }
+  }
+
   /// Add a request to the queue (non-blocking)
   Future<void> _enqueue(ScrobbleRequest request) async {
     if (_disposed) return;
+    // A new song supersedes what was said about the last one
+    if (request.type == ScrobbleType.nowPlaying) _report = null;
     _queue.add(request);
     _log.fine(
       'Queued ${request.type.name} for song ${request.songId} (queue size: ${_queue.length})',
@@ -168,7 +226,8 @@ class ScrobbleQueue {
   /// Sends queued requests in order until the queue is empty or a
   /// submission can't be sent.
   Future<void> _processQueue() async {
-    if (_isProcessing || _queue.isEmpty || _disposed) return;
+    if (_isProcessing || _disposed) return;
+    if (_queue.isEmpty && _report == null) return;
 
     _isProcessing = true;
     _log.fine('Processing scrobble queue (${_queue.length} requests)');
@@ -251,7 +310,12 @@ class ScrobbleQueue {
         if (_handled > 0) await _saveQueue();
       } else {
         _log.fine('Scrobble queue empty');
-        await _clearQueue();
+        // Not for a pass that only sends a report: each clear rewrites the
+        // preferences file
+        if (_storedHead != null || _handled > 0) await _clearQueue();
+        // Last, and inside the pass, so a request queued meanwhile isn't
+        // sent before it
+        await _sendReport();
       }
     } finally {
       _isProcessing = false;
@@ -262,8 +326,11 @@ class ScrobbleQueue {
       _scheduleRetry();
     } else {
       _cancelRetry();
-      // Requests queued while the queue was being saved
-      if (_queue.isNotEmpty && !_disposed) unawaited(_processQueue());
+      // Requests queued while the queue was being saved, or a report made
+      // while the last one was being sent
+      if ((_queue.isNotEmpty || _report != null) && !_disposed) {
+        unawaited(_processQueue());
+      }
     }
   }
 

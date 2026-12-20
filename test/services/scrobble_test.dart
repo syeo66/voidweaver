@@ -140,6 +140,155 @@ void main() {
       await expectLater(start, throwsA(isA<SubsonicException>()));
     });
 
+    group('pause reports', () {
+      final song = Song(
+        id: 'song1',
+        title: 'Test Song',
+        artist: 'Test Artist',
+        album: 'Test Album',
+        duration: 240,
+      );
+      final other = Song(
+        id: 'song2',
+        title: 'Other Song',
+        artist: 'Test Artist',
+        album: 'Test Album',
+        duration: 240,
+      );
+
+      final reports = <(String, PlaybackReportState, Duration)>[];
+
+      setUp(() {
+        reports.clear();
+        when(mockApi.supportsPlaybackReport()).thenAnswer((_) async => true);
+        when(
+          mockApi.reportPlayback(
+            any,
+            state: anyNamed('state'),
+            position: anyNamed('position'),
+          ),
+        ).thenAnswer((call) async {
+          reports.add((
+            call.positionalArguments.first as String,
+            call.namedArguments[#state] as PlaybackReportState,
+            call.namedArguments[#position] as Duration,
+          ));
+        });
+      });
+
+      Future<void> startAlbum() async {
+        mockAudioPlayer.simulateDurationChange(const Duration(seconds: 240));
+        await audioPlayerService.playAlbum(
+          Album(id: 'al1', name: 'One', artist: 'A', songs: [song, other]),
+        );
+        await settle();
+      }
+
+      test('reports a pause and the resume after it', () async {
+        await startAlbum();
+        mockAudioPlayer.simulatePlayingTo(const Duration(seconds: 30));
+
+        await audioPlayerService.pause();
+        await settle();
+        await pumpUntil(() => reports.isNotEmpty, reason: 'the pause report');
+
+        expect(reports.single.$1, 'song1');
+        expect(reports.single.$2, PlaybackReportState.paused);
+        expect(reports.single.$3, const Duration(seconds: 30));
+
+        await audioPlayerService.play();
+        await settle();
+        await pumpUntil(() => reports.length == 2, reason: 'the resume report');
+
+        expect(reports.last.$1, 'song1');
+        expect(reports.last.$2, PlaybackReportState.playing);
+      });
+
+      test('reports a pause the system caused, like losing focus', () async {
+        await startAlbum();
+
+        mockAudioPlayer.simulateFocusLoss();
+        await pumpUntil(() => reports.isNotEmpty, reason: 'the pause report');
+
+        expect(reports.single.$2, PlaybackReportState.paused);
+      });
+
+      test('says nothing when the server has no playbackReport', () async {
+        when(mockApi.supportsPlaybackReport()).thenAnswer((_) async => false);
+        await startAlbum();
+
+        await audioPlayerService.pause();
+        await settle();
+        await audioPlayerService.play();
+        await settle();
+
+        expect(reports, isEmpty);
+        verifyNever(
+          mockApi.reportPlayback(
+            any,
+            state: anyNamed('state'),
+            position: anyNamed('position'),
+          ),
+        );
+      });
+
+      test('no resume report for a song that was skipped to', () async {
+        await startAlbum();
+        await audioPlayerService.pause();
+        await settle();
+        await pumpUntil(() => reports.isNotEmpty, reason: 'the pause report');
+
+        // The next song starts playing: a new play with its own "now
+        // playing", not a resume of the paused one
+        await audioPlayerService.next();
+        await settle();
+
+        expect(reports.map((r) => r.$2), [PlaybackReportState.paused]);
+        verify(
+          mockApi.scrobbleNowPlaying('song2', startedAt: anyNamed('startedAt')),
+        ).called(1);
+      });
+
+      test('reports the resume after buffering while paused', () async {
+        await startAlbum();
+        mockAudioPlayer.simulatePlayingTo(const Duration(seconds: 30));
+        await audioPlayerService.pause();
+        await settle();
+        await pumpUntil(() => reports.isNotEmpty, reason: 'the pause report');
+
+        // A seek while paused buffers: playing then follows loading
+        mockAudioPlayer.simulateBuffering();
+        await settle();
+        await audioPlayerService.play();
+        await settle();
+        mockAudioPlayer.simulateBufferingEnd();
+        await settle();
+
+        await pumpUntil(() => reports.length == 2, reason: 'the resume report');
+        expect(reports.map((r) => r.$2), [
+          PlaybackReportState.paused,
+          PlaybackReportState.playing,
+        ]);
+      });
+
+      test('a play after a stop is not a resume', () async {
+        await startAlbum();
+        await audioPlayerService.pause();
+        await settle();
+        reports.clear();
+
+        // Loads the song again as a new play: the pause isn't carried over
+        await audioPlayerService.stop();
+        await audioPlayerService.play();
+        await settle();
+
+        expect(
+          reports.where((r) => r.$2 == PlaybackReportState.playing),
+          isEmpty,
+        );
+      });
+    });
+
     test('should scrobble song when it reaches 50% progress', () async {
       // Create a test album with a 4-minute song
       final album = Album(
