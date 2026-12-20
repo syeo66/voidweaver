@@ -11,6 +11,8 @@ each release. A release with nothing a user would notice says so.
 
 ## Unreleased
 
+## 1.3.20 - 2026-12-20
+
 - New: pausing tells the server, and resuming tells it again, so Navidrome's "now playing" shows the song as paused instead of playing until it times out. It needs a server that lists OpenSubsonic's `playbackReport` extension (Navidrome documents it); others are left alone. Plays are counted as before.
 
 ## 1.3.19 - 2026-12-16
