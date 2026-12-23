@@ -65,6 +65,11 @@ class MockAudioPlayer extends Mock implements VoidweaverPlayer {
   /// buffering, and the seek completes once it's ready.
   Completer<void>? seekGate;
 
+  /// While set, [play] and [pause] take effect once it completes, like the
+  /// plugin, which only learns what the player does from the platform's reply.
+  Completer<void>? playGate;
+  Completer<void>? pauseGate;
+
   /// While set, setting the sequence waits for it to complete, like a first
   /// track that takes a while to load.
   Completer<void>? loadGate;
@@ -271,6 +276,8 @@ class MockAudioPlayer extends Mock implements VoidweaverPlayer {
   /// stays completed.
   @override
   Future<void> play() async {
+    final gate = playGate;
+    if (gate != null) await gate.future;
     _setState(true, processingState);
 
     // Playback continues from the current position
@@ -279,6 +286,8 @@ class MockAudioPlayer extends Mock implements VoidweaverPlayer {
 
   @override
   Future<void> pause() async {
+    final gate = pauseGate;
+    if (gate != null) await gate.future;
     _setState(false, processingState);
   }
 

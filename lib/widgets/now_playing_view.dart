@@ -10,6 +10,11 @@ import 'playlist_strip.dart';
 /// The Now Playing tab: cover, song info and the queue. Expects the
 /// [AudioPlayerService] from a provider above it.
 class NowPlayingView extends StatelessWidget {
+  /// The cover's size, and how far it shrinks on a small screen or with
+  /// large text before the portrait layout scrolls instead
+  static const _coverSize = 200.0;
+  static const _minCoverSize = 96.0;
+
   final AppState appState;
   final Listenable scrollToCurrentTrackRequest;
 
@@ -61,28 +66,48 @@ class NowPlayingView extends StatelessWidget {
     );
   }
 
+  /// The cover takes what the song info and the playlist leave, up to its
+  /// full size. If not even the smallest fits, the whole tab scrolls.
   Widget _buildPortraitLayout() {
-    return Column(
-      children: [
-        Expanded(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              _StaticAlbumArt(
-                playerService: appState.audioPlayerService!,
-                api: appState.api!,
-              ),
-              const SizedBox(height: 24),
-              const _StaticSongInfo(),
-            ],
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: IntrinsicHeight(
+            child: Column(
+              children: [
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Flexible(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            minHeight: _minCoverSize,
+                            maxHeight: _coverSize,
+                          ),
+                          // Positioned, so IntrinsicHeight counts only the
+                          // minimum for the cover
+                          child: Stack(
+                            children: [Positioned.fill(child: _buildCover())],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      const _StaticSongInfo(titleLines: 2),
+                    ],
+                  ),
+                ),
+                PlaylistStrip(
+                  playerService: appState.audioPlayerService!,
+                  api: appState.api!,
+                  scrollToCurrentTrackRequest: scrollToCurrentTrackRequest,
+                ),
+              ],
+            ),
           ),
         ),
-        PlaylistStrip(
-          playerService: appState.audioPlayerService!,
-          api: appState.api!,
-          scrollToCurrentTrackRequest: scrollToCurrentTrackRequest,
-        ),
-      ],
+      ),
     );
   }
 
@@ -93,41 +118,71 @@ class NowPlayingView extends StatelessWidget {
           child: Row(
             children: [
               // Left side: Album art
-              Expanded(
-                flex: 1,
-                child: Center(
-                  child: _StaticAlbumArt(
-                    playerService: appState.audioPlayerService!,
-                    api: appState.api!,
-                  ),
-                ),
-              ),
+              Expanded(flex: 1, child: _buildCover()),
               const SizedBox(width: 24),
               // Right side: Song info and controls
               Expanded(
                 flex: 1,
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const _StaticSongInfo(),
-                    const SizedBox(height: 24),
-                    // Compact playlist in landscape
-                    Flexible(
-                      child: PlaylistStrip(
-                        playerService: appState.audioPlayerService!,
-                        api: appState.api!,
-                        isCompact: true,
-                        scrollToCurrentTrackRequest:
-                            scrollToCurrentTrackRequest,
+                child: LayoutBuilder(
+                  builder: (context, constraints) => Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      // Scrolls if large text makes it taller than the tab
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: constraints.maxHeight,
+                        ),
+                        child: const SingleChildScrollView(
+                          child: Padding(
+                            padding: EdgeInsets.only(bottom: 24),
+                            child: _StaticSongInfo(titleLines: 1),
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                      // Compact playlist in landscape
+                      Flexible(
+                        child: PlaylistStrip(
+                          playerService: appState.audioPlayerService!,
+                          api: appState.api!,
+                          isCompact: true,
+                          scrollToCurrentTrackRequest:
+                              scrollToCurrentTrackRequest,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
           ),
         ),
       ],
+    );
+  }
+
+  /// The cover, square and as large as fits, centered
+  Widget _buildCover() {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: _coverSize,
+          maxHeight: _coverSize,
+        ),
+        child: AspectRatio(
+          aspectRatio: 1,
+          // Scaled down, not laid out smaller: the image is requested in a
+          // size that fits its box, and a change would load it again
+          child: FittedBox(
+            child: SizedBox.square(
+              dimension: _coverSize,
+              child: _StaticAlbumArt(
+                playerService: appState.audioPlayerService!,
+                api: appState.api!,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -182,8 +237,6 @@ class _StaticAlbumArtState extends State<_StaticAlbumArt> {
   Widget build(BuildContext context) {
     if (_currentSong == null) {
       return Container(
-        width: 200,
-        height: 200,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(12),
           color: Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -197,8 +250,6 @@ class _StaticAlbumArtState extends State<_StaticAlbumArt> {
     }
 
     return Container(
-      width: 200,
-      height: 200,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(12),
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -236,7 +287,11 @@ class _StaticAlbumArtState extends State<_StaticAlbumArt> {
 }
 
 class _StaticSongInfo extends StatelessWidget {
-  const _StaticSongInfo();
+  /// How many lines the title gets before it's cut off; artist and album get
+  /// one, so a long name doesn't push the rest off the screen
+  final int titleLines;
+
+  const _StaticSongInfo({required this.titleLines});
 
   @override
   Widget build(BuildContext context) {
@@ -254,6 +309,8 @@ class _StaticSongInfo extends StatelessWidget {
               currentSong.title,
               style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
               textAlign: TextAlign.center,
+              maxLines: titleLines,
+              overflow: TextOverflow.ellipsis,
             ),
             const SizedBox(height: 8),
             Text(
@@ -263,6 +320,8 @@ class _StaticSongInfo extends StatelessWidget {
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
               textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
             const SizedBox(height: 4),
             Text(
@@ -272,6 +331,8 @@ class _StaticSongInfo extends StatelessWidget {
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
               textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ],
         );

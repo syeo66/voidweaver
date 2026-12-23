@@ -79,9 +79,10 @@ class AudioPlayerService extends ChangeNotifier {
   // being fetched, see _startQueue(). Apart from [_playbackState], which the
   // current queue keeps meanwhile: it plays on, and what's heard of it counts.
   bool _showsFetch = false;
-  // Whether the server was told that the current play is paused, see
-  // _reportPauseChange()
+  // Whether the server was told that the current play is paused, and whether
+  // the player was playing as of its last state, see _reportPauseChange()
   bool _pauseReported = false;
+  bool _playerPlaying = false;
   int _currentIndex = 0;
   // Changes several times a second, so it has its own listenable ([position])
   // instead of notifying the service's listeners
@@ -295,6 +296,8 @@ class AudioPlayerService extends ChangeNotifier {
 
     _playerStateSubscription = _audioPlayer.playerStateStream.listen((state) {
       _log.fine('State changed to: $state');
+      final wasPlaying = _playerPlaying;
+      _playerPlaying = state.playing;
       switch (state.processingState) {
         case ProcessingState.completed:
           // Not again after _onQueueCompleted() paused the player
@@ -305,16 +308,16 @@ class AudioPlayerService extends ChangeNotifier {
           break;
         case ProcessingState.loading:
         case ProcessingState.buffering:
+          _reportPauseChange(wasPlaying, state);
           _playbackState = PlaybackState.loading;
           break;
         case ProcessingState.ready:
           // The player keeps `playing` true while buffering and on
           // completion, so ready + not playing is always a pause
-          final next = state.playing
+          _reportPauseChange(wasPlaying, state);
+          _playbackState = state.playing
               ? PlaybackState.playing
               : PlaybackState.paused;
-          _reportPauseChange(_playbackState, next);
-          _playbackState = next;
           break;
       }
       notifyListeners();
@@ -323,35 +326,31 @@ class AudioPlayerService extends ChangeNotifier {
 
   /// Tells the server about a pause, and about the resume after it: the
   /// pause alone would leave the song paused there until it's dropped, 30
-  /// minutes later on Navidrome. Whatever pauses the player counts (the
-  /// button, headphones, audio focus, the sleep timer), but only a song that
-  /// is playing, and only its own resume: a song restored from the last
-  /// session has told the server nothing yet, and a skip while paused starts
-  /// a new play with its own "now playing" ([_setCurrentTrack()]).
-  void _reportPauseChange(PlaybackState from, PlaybackState to) {
+  /// minutes later on Navidrome. A pause is the player going from playing to
+  /// not playing, whatever caused it (the button, headphones, audio focus,
+  /// the sleep timer) and also while it buffers, so one during a stall
+  /// doesn't wait for the stall to end. Only for a song that has started (one
+  /// restored from the last session has told the server nothing yet), and not
+  /// during a load or skip, whose track the server hasn't heard of. The
+  /// resume is reported once it plays again, and only the current play's: a
+  /// skip while paused starts a new one with its own "now playing"
+  /// ([_setCurrentTrack()]).
+  void _reportPauseChange(bool wasPlaying, PlayerState state) {
     final song = _currentSong;
     if (song == null || !_listening.hasStarted) return;
-    if (from == PlaybackState.playing && to == PlaybackState.paused) {
-      _pauseReported = true;
-      unawaited(
-        _scrobbleQueue.reportPlayback(
-          song.id,
-          PlaybackReportState.paused,
-          _currentPosition,
-        ),
-      );
-    } else if (to == PlaybackState.playing && _pauseReported) {
-      // Not only from paused: a seek while paused buffers, so playing comes
-      // from loading
-      _pauseReported = false;
-      unawaited(
-        _scrobbleQueue.reportPlayback(
-          song.id,
-          PlaybackReportState.playing,
-          _currentPosition,
-        ),
-      );
+    final PlaybackReportState report;
+    if (wasPlaying && !state.playing && !_pauseReported && !_worker.hasMove) {
+      report = PlaybackReportState.paused;
+    } else if (_pauseReported &&
+        state.playing &&
+        state.processingState == ProcessingState.ready) {
+      // Not only after ready: a seek while paused buffers first
+      report = PlaybackReportState.playing;
+    } else {
+      return;
     }
+    _pauseReported = report == PlaybackReportState.paused;
+    unawaited(_scrobbleQueue.reportPlayback(song.id, report, _currentPosition));
   }
 
   void _onPosition(Duration position) {

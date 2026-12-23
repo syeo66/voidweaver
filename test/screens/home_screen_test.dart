@@ -8,11 +8,13 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:voidweaver/screens/home_screen.dart';
 import 'package:voidweaver/services/app_state.dart';
+import 'package:voidweaver/services/image_cache_manager.dart';
 import 'package:voidweaver/services/audio_player_service.dart';
 import 'package:voidweaver/services/network_errors.dart';
 import 'package:voidweaver/services/settings_service.dart';
 import 'package:voidweaver/services/subsonic_api.dart';
 import 'package:voidweaver/services/replaygain_reader.dart';
+import 'package:voidweaver/widgets/now_playing_view.dart';
 
 import '../test_helpers/fake_audio_cache.dart';
 import '../test_helpers/mock_audio_player.dart';
@@ -281,6 +283,172 @@ void main() {
     expect(service.currentSong?.id, 'c3');
     expect(largeFetches('cover-b'), 1);
     expect(tester.takeException(), isNull);
+  });
+
+  group('Now Playing fits', () {
+    // Long enough to be cut off everywhere
+    const longName =
+        'Symphony No. 9 in D minor, Op. 125 "Choral": IV. Finale, Presto and '
+        'Allegro assai with the closing chorus on Schiller\'s Ode to Joy';
+    final longSong = Song(
+      id: 'long',
+      title: longName,
+      artist: longName,
+      album: longName,
+      duration: 180,
+      coverArt: 'long-cover',
+      replayGainTrackGain: -6.0,
+    );
+    final longAlbum = Album(
+      id: 'long',
+      name: 'Long',
+      artist: 'A',
+      songs: [longSong, song('s2')],
+    );
+
+    // The big title and cover of the tab, not those of the player controls
+    final title = find.byWidgetPredicate(
+      (w) => w is Text && w.data == longName && w.style?.fontSize == 20,
+    );
+    final cover = find.byType(AspectRatio);
+
+    // Layout errors of the tab and what's around it. Not of the Albums tab,
+    // which is laid out behind it and overflows on its own at 800x360 with
+    // text at 2x.
+    final errors = <String>[];
+    setUp(errors.clear);
+    void collectErrors() {
+      final report = FlutterError.onError;
+      FlutterError.onError = (details) {
+        final text = details.toString();
+        if (!text.contains('lib/widgets/album_list.dart')) errors.add(text);
+      };
+      addTearDown(() => FlutterError.onError = report);
+    }
+
+    Future<void> openWithLongSong(
+      WidgetTester tester,
+      Size size,
+      double textScale,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      tester.platformDispatcher.textScaleFactorTestValue = textScale;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final covers = _CountingCovers();
+      when(mockApi.coverArtCache).thenReturn(covers);
+      when(mockApi.getCoverArtUrl(any, size: anyNamed('size')))
+          .thenReturn('https://music.test/cover');
+      when(mockApi.coverArtCacheKey(any, size: anyNamed('size'))).thenAnswer(
+        (invocation) =>
+            '${invocation.positionalArguments.first}@'
+            '${invocation.namedArguments[#size]}',
+      );
+      await tester.runAsync(() => service.playAlbum(longAlbum));
+      final report = FlutterError.onError;
+      collectErrors();
+      await pumpHome(tester);
+      await tester.tap(find.text('Now Playing'));
+      await tester.pumpAndSettle();
+      // Back before the test expects anything: its failures go through it
+      FlutterError.onError = report;
+    }
+
+    for (final size in const [
+      Size(360, 640),
+      Size(360, 800),
+      Size(411, 914),
+      Size(800, 360),
+      Size(914, 411),
+    ]) {
+      for (final textScale in [1.0, 1.3, 2.0]) {
+        testWidgets(
+          'on ${size.width.toInt()}x${size.height.toInt()} with text at '
+          '${textScale}x',
+          (tester) async {
+            await openWithLongSong(tester, size, textScale);
+
+            expect(errors, isEmpty);
+            // The same image however small the cover gets
+            final image = tester.widget<CoverArtImage>(
+              find.descendant(of: cover, matching: find.byType(CoverArtImage)),
+            );
+            expect(image.cacheKey, 'long-cover@300');
+            // Cut off on screen, but not for a screen reader
+            expect(tester.getSemantics(title).label, contains(longName));
+            final coverSize = tester.getSize(cover);
+            expect(coverSize.width, coverSize.height);
+            expect(coverSize.width, lessThanOrEqualTo(200));
+            if (size.height > size.width) {
+              expect(coverSize.width, greaterThanOrEqualTo(96));
+              // Below one another, not on top of each other
+              expect(
+                tester.getRect(title).top,
+                greaterThanOrEqualTo(tester.getRect(cover).bottom),
+              );
+              expect(
+                tester.getRect(find.textContaining('Playlist:')).top,
+                greaterThanOrEqualTo(tester.getRect(title).bottom),
+              );
+            }
+          },
+        );
+      }
+    }
+
+    testWidgets('the cover keeps its full size on a large phone', (
+      tester,
+    ) async {
+      await openWithLongSong(tester, const Size(411, 914), 1);
+
+      expect(tester.getSize(cover), const Size(200, 200));
+    });
+
+    // How far the tab can be scrolled, if it can be at all
+    double scrollExtent(WidgetTester tester) {
+      final tab = find.descendant(
+        of: find.byType(NowPlayingView),
+        matching: find.byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        ),
+      );
+      return tab.evaluate().isEmpty
+          ? 0
+          : tester.state<ScrollableState>(tab).position.maxScrollExtent;
+    }
+
+    testWidgets('the cover makes room for the rest on a small phone', (
+      tester,
+    ) async {
+      await openWithLongSong(tester, const Size(360, 640), 1);
+
+      expect(tester.getSize(cover).width, lessThan(200));
+      expect(scrollExtent(tester), 0);
+      expect(find.textContaining('Playlist:').hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('scrolls on a small phone with a sleep timer', (tester) async {
+      await openWithLongSong(tester, const Size(360, 640), 1);
+      final report = FlutterError.onError;
+      collectErrors();
+      service.startSleepTimer(const Duration(minutes: 20));
+      addTearDown(service.cancelSleepTimer);
+      await tester.pump();
+
+      // What doesn't fit can be scrolled to
+      final extent = scrollExtent(tester);
+      await tester.ensureVisible(find.textContaining('Playlist:'));
+      await tester.pumpAndSettle();
+      FlutterError.onError = report;
+
+      expect(errors, isEmpty);
+      expect(extent, greaterThan(0));
+      expect(find.textContaining('Playlist:').hitTestable(), findsOneWidget);
+
+      service.cancelSleepTimer();
+      await tester.pumpAndSettle();
+    });
   });
 
   testWidgets('a tablet in landscape has room for the playlist label', (

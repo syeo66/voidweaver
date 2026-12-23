@@ -11,6 +11,9 @@ each release. A release with nothing a user would notice says so.
 
 ## Unreleased
 
+- Fixed: pausing while the song was still buffering, e.g. on a bad connection, wasn't told to the server, so "now playing" went on showing it as playing.
+- Fixed: on small screens, in landscape or with large text, the Now Playing tab's cover, song title and playlist could run over each other or off the screen. The cover gets smaller to make room, long names are cut off with "…", and you can scroll if it still doesn't fit.
+
 ## 1.3.20 - 2026-12-20
 
 - New: pausing tells the server, and resuming tells it again, so Navidrome's "now playing" shows the song as paused instead of playing until it times out. It needs a server that lists OpenSubsonic's `playbackReport` extension (Navidrome documents it); others are left alone. Plays are counted as before.

@@ -271,6 +271,163 @@ void main() {
         ]);
       });
 
+      test('reports a pause while buffering without waiting for it', () async {
+        await startAlbum();
+        mockAudioPlayer.simulatePlayingTo(const Duration(seconds: 30));
+        mockAudioPlayer.simulateBuffering();
+        await settle();
+
+        await audioPlayerService.pause();
+        await settle();
+        await pumpUntil(() => reports.isNotEmpty, reason: 'the pause report');
+        expect(reports.single.$2, PlaybackReportState.paused);
+        expect(reports.single.$3, const Duration(seconds: 30));
+
+        // Once buffered it's still the same pause
+        mockAudioPlayer.simulateBufferingEnd();
+        await settle();
+        expect(reports, hasLength(1));
+      });
+
+      test('reports the resume of a pause made while buffering', () async {
+        await startAlbum();
+        mockAudioPlayer.simulateBuffering();
+        await settle();
+        await audioPlayerService.pause();
+        await settle();
+        await audioPlayerService.play();
+        await settle();
+        // Not playing yet: it still buffers
+        expect(reports.map((r) => r.$2), [PlaybackReportState.paused]);
+
+        mockAudioPlayer.simulateBufferingEnd();
+        await settle();
+        await pumpUntil(() => reports.length == 2, reason: 'the resume report');
+        expect(reports.last.$2, PlaybackReportState.playing);
+      });
+
+      test('says nothing about buffering while it plays', () async {
+        await startAlbum();
+        mockAudioPlayer.simulateBuffering();
+        await settle();
+        mockAudioPlayer.simulateBufferingEnd();
+        await settle();
+
+        expect(reports, isEmpty);
+      });
+
+      test('says nothing about a pause while a skip loads', () async {
+        await startAlbum();
+        final gate = mockAudioPlayer.seekGate = Completer<void>();
+        final skip = audioPlayerService.next();
+        await pumpEventQueue();
+
+        // The server hasn't been told about the next song yet
+        await audioPlayerService.pause();
+        await pumpEventQueue();
+        gate.complete();
+        await skip;
+        await settle();
+
+        expect(reports, isEmpty);
+        verifyNever(
+          mockApi.scrobbleNowPlaying('song2', startedAt: anyNamed('startedAt')),
+        );
+      });
+
+      test('reports one pause however often it is paused again', () async {
+        await startAlbum();
+        mockAudioPlayer.simulateBuffering();
+        await settle();
+        await audioPlayerService.pause();
+        await settle();
+        await pumpUntil(() => reports.isNotEmpty, reason: 'the pause report');
+
+        // Paused again before it played, then another stall while paused
+        await audioPlayerService.play();
+        await settle();
+        await audioPlayerService.pause();
+        await settle();
+        mockAudioPlayer.simulateBufferingEnd();
+        await settle();
+        mockAudioPlayer.simulateBuffering();
+        await settle();
+        mockAudioPlayer.simulateBufferingEnd();
+        await settle();
+
+        expect(reports.map((r) => r.$2), [PlaybackReportState.paused]);
+      });
+
+      test('says nothing while a new song has yet to start playing', () async {
+        await startAlbum();
+        await audioPlayerService.pause();
+        await settle();
+        await pumpUntil(() => reports.isNotEmpty, reason: 'the pause report');
+
+        // The player buffers before play() has reached it
+        final gate = mockAudioPlayer.playGate = Completer<void>();
+        await audioPlayerService.next();
+        await settle();
+        mockAudioPlayer.simulateBuffering();
+        await settle();
+        mockAudioPlayer.simulateBufferingEnd();
+        await settle();
+        gate.complete();
+        await settle();
+
+        expect(reports.map((r) => r.$1), ['song1']);
+      });
+
+      test('says nothing when the pause of a skip arrives late', () async {
+        await startAlbum();
+        final seek = mockAudioPlayer.seekGate = Completer<void>();
+        final skip = audioPlayerService.next();
+        await pumpEventQueue();
+
+        // The player only pauses once the skip has reached its song
+        final gate = mockAudioPlayer.pauseGate = Completer<void>();
+        final pause = audioPlayerService.pause();
+        seek.complete();
+        await skip;
+        gate.complete();
+        await pause;
+        await settle();
+
+        expect(mockAudioPlayer.playing, isFalse);
+        expect(reports, isEmpty);
+      });
+
+      test('says nothing about a song that stops loading', () async {
+        await startAlbum();
+
+        mockAudioPlayer.simulateLoadError();
+        await settle();
+
+        expect(audioPlayerService.playbackState, PlaybackState.stopped);
+        expect(reports, isEmpty);
+      });
+
+      test('says nothing about a stop', () async {
+        await startAlbum();
+
+        await audioPlayerService.stop();
+        await settle();
+
+        expect(reports, isEmpty);
+      });
+
+      test('says nothing about the end of the queue', () async {
+        await startAlbum();
+        mockAudioPlayer.simulateTrackTransition();
+        await settle();
+
+        mockAudioPlayer.simulateCompletion();
+        await settle();
+
+        expect(audioPlayerService.playbackState, PlaybackState.paused);
+        expect(reports, isEmpty);
+      });
+
       test('a play after a stop is not a resume', () async {
         await startAlbum();
         await audioPlayerService.pause();

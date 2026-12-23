@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../services/audio_player_service.dart';
@@ -179,7 +181,7 @@ class _PlaylistStripState extends State<PlaylistStrip> {
         ),
         const SizedBox(height: 8),
         SizedBox(
-          height: 100,
+          height: _PlaylistItem.fullHeight(MediaQuery.textScalerOf(context)),
           child: ListView.builder(
             controller: _scrollController,
             scrollDirection: Axis.horizontal,
@@ -206,6 +208,11 @@ class _PlaylistStripState extends State<PlaylistStrip> {
 class _PlaylistItem extends StatelessWidget {
   /// Height of a compact item: just its cover
   static const compactHeight = 40.0;
+
+  /// Height of a full item: its cover and two lines of title, which grow with
+  /// the text size
+  static double fullHeight(TextScaler textScaler) =>
+      max(100, 64 + textScaler.scale(10) * 3);
 
   final Song song;
   final bool isCurrentSong;
