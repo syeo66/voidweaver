@@ -11,6 +11,8 @@ each release. A release with nothing a user would notice says so.
 
 ## Unreleased
 
+## 1.3.22 - 2026-12-25
+
 - Landscape: the album grids show whole covers with their names. The tabs moved to the side, the player controls take one row, and the covers are sized to fit.
 - The seek bar is taller, so it's easier to hit.
 - Fixed: if the saved login couldn't be read, the app could delete it and show the login screen without a word. It now says so, and lets you try again or log in again.
