@@ -969,4 +969,17 @@ void main() {
       expect(service.currentPosition, const Duration(seconds: 30));
     });
   });
+
+  test('a skip works after the clock was set back', () async {
+    await service.playAlbum(album(5));
+    await settle();
+    await service.next();
+    await settle();
+
+    player.now = player.now.subtract(const Duration(minutes: 10));
+    await service.next();
+    await settle();
+
+    expect(service.currentIndex, 2);
+  });
 }

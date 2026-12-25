@@ -14,6 +14,7 @@ import 'package:voidweaver/services/network_errors.dart';
 import 'package:voidweaver/services/settings_service.dart';
 import 'package:voidweaver/services/subsonic_api.dart';
 import 'package:voidweaver/services/replaygain_reader.dart';
+import 'package:voidweaver/widgets/album_tile.dart';
 import 'package:voidweaver/widgets/now_playing_view.dart';
 
 import '../test_helpers/fake_audio_cache.dart';
@@ -178,11 +179,7 @@ void main() {
         expect(find.text('Title s1'), findsNWidgets(portrait ? 3 : 2));
         expect(find.text('Album s1'), findsOneWidget);
         expect(find.text('Title s2'), portrait ? findsOneWidget : findsNothing);
-        // A phone in landscape has only room for the covers, not the label
-        expect(
-          find.text('Playlist: 1 of 2'),
-          portrait ? findsOneWidget : findsNothing,
-        );
+        expect(find.text('Playlist: 1 of 2'), findsOneWidget);
         expect(find.byKey(const ValueKey('playlist-item-0')), findsOneWidget);
         expect(find.byKey(const ValueKey('playlist-item-1')), findsOneWidget);
       });
@@ -547,6 +544,78 @@ void main() {
       expect(find.text('Their Album'), findsOneWidget);
     });
   }
+
+  group('a phone in landscape', () {
+    List<Album> many() => [
+      for (var i = 0; i < 20; i++)
+        Album(id: 'many$i', name: 'Album $i', artist: 'Somebody'),
+    ];
+
+    /// The first tile is all there, between the bars
+    void expectWholeTile(WidgetTester tester) {
+      final grid = tester.getRect(find.byType(GridView).hitTestable());
+      final tile = tester.getRect(
+        find
+            .descendant(
+              of: find.byType(GridView).hitTestable(),
+              matching: find.byType(AlbumGridTile),
+            )
+            .first,
+      );
+      expect(tile.top, greaterThanOrEqualTo(grid.top));
+      expect(tile.bottom, lessThanOrEqualTo(grid.bottom));
+    }
+
+    testWidgets('shows whole albums above the player', (tester) async {
+      _setOrientation(tester, Orientation.landscape);
+      appState = _FakeAppState(mockApi, service, many());
+      await pumpHome(tester);
+      await playAlbum(tester);
+
+      expectWholeTile(tester);
+    });
+
+    testWidgets('shows whole albums of an artist', (tester) async {
+      _setOrientation(tester, Orientation.landscape);
+      when(mockApi.getArtists()).thenAnswer(
+        (_) async => CacheResult([Artist(id: 'a', name: 'Some Artist')]),
+      );
+      when(mockApi.getArtistAlbums('a'))
+          .thenAnswer((_) async => CacheResult(many()));
+      await pumpHome(tester);
+      await playAlbum(tester);
+      await tester.tap(find.text('Artists'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Some Artist'));
+      await tester.pumpAndSettle();
+
+      expectWholeTile(tester);
+    });
+
+    testWidgets('has the tabs at the side, and keeps them as they are when '
+        'turned', (tester) async {
+      _setOrientation(tester, Orientation.portrait);
+      when(mockApi.getArtists()).thenAnswer(
+        (_) async => CacheResult([Artist(id: 'a', name: 'Some Artist')]),
+      );
+      when(mockApi.getArtistAlbums('a'))
+          .thenAnswer((_) async => CacheResult(many()));
+      await pumpHome(tester);
+      await tester.tap(find.text('Artists'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Some Artist'));
+      await tester.pumpAndSettle();
+      expect(find.byType(NavigationRail), findsNothing);
+
+      _setOrientation(tester, Orientation.landscape);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NavigationRail), findsOneWidget);
+      expect(find.byType(BottomNavigationBar), findsNothing);
+      expect(find.text('Album 0'), findsOneWidget);
+      verify(mockApi.getArtists()).called(1);
+    });
+  });
 
   testWidgets('the sleep timer can be started and cancelled', (tester) async {
     await pumpHome(tester);

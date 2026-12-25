@@ -25,6 +25,17 @@ enum SyncStatus { idle, syncing, success, error }
 
 enum LoadingState { idle, loading, success, error }
 
+/// The saved credentials couldn't be read, see [AppState.initialize] and
+/// [AppState.discardSavedCredentials]
+class CredentialsUnreadableException implements Exception {
+  final Object cause;
+
+  const CredentialsUnreadableException(this.cause);
+
+  @override
+  String toString() => 'The saved credentials could not be read: $cause';
+}
+
 class AppState extends ChangeNotifier {
   AppState({@visibleForTesting this._clock = DateTime.now});
 
@@ -33,7 +44,9 @@ class AppState extends ChangeNotifier {
   final DateTime Function() _clock;
 
   static const FlutterSecureStorage _secureStorage = FlutterSecureStorage(
-    aOptions: AndroidOptions(),
+    // By default the plugin deletes everything when a read fails, which would
+    // log out for good over an error that may pass
+    aOptions: AndroidOptions(resetOnError: false),
     iOptions: IOSOptions(
       accessibility: KeychainAccessibility.first_unlock_this_device,
     ),
@@ -139,7 +152,8 @@ class AppState extends ChangeNotifier {
   String? get configurationError => _configurationError;
 
   /// Loads the settings and the saved queue, and logs in with the saved
-  /// credentials. Throws if the app's storage can't be read; it can be called
+  /// credentials. Throws if the app's storage can't be read
+  /// ([CredentialsUnreadableException] for the credentials); it can be called
   /// again then, and doesn't repeat the steps that worked.
   Future<void> initialize() async {
     if (_settingsService == null) {
@@ -569,16 +583,32 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _loadServerConfig() async {
+    final (String, String, String)? saved;
     try {
-      final saved = await _readSavedCredentials();
-      if (saved != null) {
-        _savedCredentials = saved;
-        await configure(saved.$1, saved.$2, saved.$3);
-      }
+      saved = await _readSavedCredentials();
     } catch (e) {
-      _log.warning('Error loading secure credentials', e);
+      // Not the login screen, which would look like a logout
+      throw CredentialsUnreadableException(e);
+    }
+    if (saved == null) return;
+    _savedCredentials = saved;
+    try {
+      await configure(saved.$1, saved.$2, saved.$3);
+    } catch (e) {
+      // The login screen shows why, see [configurationError]
+      _log.warning('Could not log in with the saved credentials', e);
     }
   }
+
+  /// Removes saved credentials that can't be read, so [initialize] goes on to
+  /// the login screen. Only when the user asks for it.
+  Future<void> discardSavedCredentials() => _secureStorage.deleteAll(
+    // A value that can't be decrypted is gone with the delete. If the plugin
+    // couldn't set up its cipher at all, it tries again with these options,
+    // and then replaces a key that doesn't fit. For other Keystore errors it
+    // has no reset.
+    aOptions: const AndroidOptions(resetOnError: true),
+  );
 
   /// The credentials in secure storage, if any.
   Future<(String, String, String)?> _readSavedCredentials() async {

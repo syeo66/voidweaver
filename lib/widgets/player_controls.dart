@@ -48,7 +48,8 @@ class PlayerControls extends StatelessWidget {
         _ProgressSection(),
         _SleepTimerIndicator(),
         Padding(
-          padding: EdgeInsets.all(16.0),
+          // Little at the top: the seek bar above has its own space there
+          padding: EdgeInsets.fromLTRB(16, 4, 16, 16),
           child: Row(
             children: [
               Expanded(child: _SongInfo()),
@@ -60,30 +61,24 @@ class PlayerControls extends StatelessWidget {
     );
   }
 
+  /// One row, as there's little height for the lists above
   Widget _buildLandscapeLayout() {
     return const Padding(
-      padding: EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+      padding: EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
+      child: Row(
         children: [
-          Row(
-            children: [
-              // Left side: Song info and sleep timer
-              Expanded(
-                flex: 2,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [_SongInfo(), _SleepTimerIndicator()],
-                ),
-              ),
-              SizedBox(width: 16),
-              // Right side: Controls
-              _ControlButtons(),
-            ],
+          Expanded(
+            flex: 2,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [_SongInfo(), _SleepTimerIndicator()],
+            ),
           ),
-          SizedBox(height: 8),
-          // Progress section spans full width
-          _ProgressSection(),
+          SizedBox(width: 12),
+          Expanded(flex: 3, child: _ProgressSection(inline: true)),
+          SizedBox(width: 8),
+          _ControlButtons(),
         ],
       ),
     );
@@ -120,7 +115,10 @@ class _ProgressBuilder extends StatelessWidget {
 /// drag update would make the player buffer at every step, and the position
 /// updates meanwhile would pull the thumb back.
 class _ProgressSection extends StatefulWidget {
-  const _ProgressSection();
+  /// With the times at the ends of the bar rather than below it
+  final bool inline;
+
+  const _ProgressSection({this.inline = false});
 
   @override
   State<_ProgressSection> createState() => _ProgressSectionState();
@@ -159,57 +157,69 @@ class _ProgressSectionState extends State<_ProgressSection> {
         final canSeek = total.inMilliseconds > 0;
         final colors = Theme.of(context).colorScheme;
 
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              height: 20,
-              child: SliderTheme(
-                data: SliderTheme.of(context).copyWith(
-                  trackHeight: 4,
-                  thumbShape: const RoundSliderThumbShape(
-                    enabledThumbRadius: 6,
-                  ),
-                  overlayShape: const RoundSliderOverlayShape(
-                    overlayRadius: 12,
-                  ),
-                ),
-                child: Slider(
-                  value: value.clamp(0.0, 1.0),
-                  // Read out as a time, not as a percentage
-                  semanticFormatterCallback: (value) =>
-                      formatClock(_positionAt(value, total)),
-                  onChangeStart: canSeek
-                      ? (value) => setState(() {
-                          _drag++;
-                          _dragPosition = _positionAt(value, total);
-                        })
-                      : null,
-                  onChanged: canSeek
-                      ? (value) => setState(
-                          () => _dragPosition = _positionAt(value, total),
-                        )
-                      : null,
-                  onChangeEnd: canSeek
-                      ? (value) => unawaited(_seek(_positionAt(value, total)))
-                      : null,
-                ),
-              ),
+        final slider = SizedBox(
+          // The smallest height that's easy to hit
+          height: kMinInteractiveDimension,
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 4,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
             ),
+            child: Slider(
+              value: value.clamp(0.0, 1.0),
+              // Read out as a time, not as a percentage
+              semanticFormatterCallback: (value) =>
+                  formatClock(_positionAt(value, total)),
+              onChangeStart: canSeek
+                  ? (value) => setState(() {
+                      _drag++;
+                      _dragPosition = _positionAt(value, total);
+                    })
+                  : null,
+              onChanged: canSeek
+                  ? (value) => setState(
+                      () => _dragPosition = _positionAt(value, total),
+                    )
+                  : null,
+              onChangeEnd: canSeek
+                  ? (value) => unawaited(_seek(_positionAt(value, total)))
+                  : null,
+            ),
+          ),
+        );
+        final timeStyle = TextStyle(
+          color: colors.onSurfaceVariant,
+          fontSize: 12,
+        );
+        final elapsed = Text(formatClock(current), style: timeStyle);
+        final length = Text(formatClock(total), style: timeStyle);
+
+        if (widget.inline) {
+          // Beside the bar, very large times would leave none of it
+          return MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.5,
+            child: Row(
+              children: [
+                elapsed,
+                Expanded(child: slider),
+                length,
+              ],
+            ),
+          );
+        }
+        // The times sit in the lower part of the slider's height, below the
+        // thumb, and don't take its touches
+        return Stack(
+          children: [
+            slider,
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16.0),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  for (final time in [current, total])
-                    Text(
-                      formatClock(time),
-                      style: TextStyle(
-                        color: colors.onSurfaceVariant,
-                        fontSize: 12,
-                      ),
-                    ),
-                ],
+              padding: const EdgeInsets.fromLTRB(16, 32, 16, 0),
+              child: IgnorePointer(
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [elapsed, length],
+                ),
               ),
             ),
           ],
@@ -233,7 +243,9 @@ class _SleepTimerIndicator extends StatelessWidget {
 
         final colors = Theme.of(context).colorScheme;
         return Container(
-          margin: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+          margin: MediaQuery.of(context).orientation == Orientation.landscape
+              ? const EdgeInsets.only(top: 4)
+              : const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 6.0),
           decoration: BoxDecoration(
             color: colors.tertiaryContainer,
@@ -244,7 +256,14 @@ class _SleepTimerIndicator extends StatelessWidget {
             children: [
               Icon(Icons.bedtime, size: 16, color: colors.onTertiaryContainer),
               const SizedBox(width: 8),
-              const _SleepTimerCountdown(),
+              // Smaller rather than overflowing in the narrow column it has
+              // in landscape
+              const Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: _SleepTimerCountdown(),
+                ),
+              ),
             ],
           ),
         );

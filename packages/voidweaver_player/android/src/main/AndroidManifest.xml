@@ -26,7 +26,7 @@
             </intent-filter>
         </receiver>
         <!-- The home screen widget. Not exported: Android sends it the widget
-             updates, and its Previous/Next buttons are its own PendingIntents -->
+             updates, and its buttons are its own PendingIntents -->
         <receiver
             android:name=".PlayerWidget"
             android:exported="false"

@@ -156,20 +156,112 @@ void main() {
     expect(content, isNot(contains('hunter2')));
   });
 
-  test('starts over with a note when it reaches its size limit', () async {
-    await log.start();
-    log.maxBytes = 2000;
-    for (var i = 0; i < 40; i++) {
+  File older() => File('${temp.path}/${SessionLog.olderFileName}');
+
+  /// The numbers of the "line <n>" records in [content]
+  List<int> numbers(String content) => [
+    for (final match in RegExp(r'line (\d+)').allMatches(content))
+      int.parse(match.group(1)!),
+  ];
+
+  Future<void> logLines(int count) async {
+    for (var i = 0; i < count; i++) {
       log.add(record(Level.INFO, 'line $i'.padRight(80, '.')));
     }
+    await log.flush();
+  }
 
-    final content = await text();
+  test('keeps the part before when it reaches its size limit', () async {
+    await log.start();
+    log.maxBytes = 4000;
+    await logLines(80);
+
+    final current = await text();
+    final before = await older().readAsString();
+    for (final part in [current, before]) {
+      expect(part, startsWith('=== Voidweaver 1.2.4 (2) on '));
+      expect(part, contains('Size limit reached'));
+    }
     expect(await file().length(), lessThanOrEqualTo(2000));
-    expect(log.sizeBytes, await file().length());
-    expect(content, contains('Size limit reached'));
-    expect(content, startsWith('=== Voidweaver 1.2.4 (2) on '));
-    expect(content, contains('line 39'));
-    expect(content, isNot(contains('line 0.')));
+    expect(await older().length(), lessThanOrEqualTo(2000));
+    expect(log.sizeBytes, await file().length() + await older().length());
+    // The last lines without a gap; the first ones are gone
+    final kept = numbers('$before$current');
+    expect(kept.first, greaterThan(0));
+    expect(kept, [for (var i = kept.first; i < 80; i++) i]);
+  });
+
+  File previousOlder() =>
+      File('${temp.path}/${SessionLog.previousOlderFileName}');
+
+  test('keeps both parts as the previous run on the next start', () async {
+    await log.start();
+    log.maxBytes = 4000;
+    await logLines(30);
+    final before = await older().readAsString();
+    final current = await text();
+    await log.resetForTest();
+
+    await log.start();
+
+    expect(await previousOlder().readAsString(), before);
+    expect(await previous().readAsString(), current);
+    expect(await older().exists(), isFalse);
+    expect(numbers(await text()), isEmpty);
+    expect(await log.previousSizeBytes(), before.length + current.length);
+
+    // A run that stayed in one file leaves no older part of an earlier one
+    await log.resetForTest();
+    await log.start();
+
+    expect(await previousOlder().exists(), isFalse);
+  });
+
+  test(
+    'keeps the lines it has when the older part cannot be written',
+    () async {
+      await log.start();
+      log.maxBytes = 4000;
+      // A directory in the way: the rename fails
+      final inTheWay = await Directory(older().path).create();
+      await File('${inTheWay.path}/file').writeAsString('x');
+
+      await logLines(40);
+
+      var kept = numbers(await text());
+      expect(kept, isNotEmpty);
+      expect(kept, [for (var i = 0; i < kept.length; i++) i]);
+      expect(await file().length(), lessThanOrEqualTo(2000));
+
+      // Once it works again, so does the log
+      await inTheWay.delete(recursive: true);
+      log.add(record(Level.INFO, 'line 99'.padRight(80, '.')));
+      await log.flush();
+
+      expect(numbers(await older().readAsString()), kept);
+      expect(numbers(await text()), [99]);
+    },
+  );
+
+  test('clear() removes the older part too', () async {
+    await log.start();
+    log.maxBytes = 4000;
+    await logLines(30);
+    expect(await older().exists(), isTrue);
+
+    await log.resetForTest();
+    await log.start();
+    log.maxBytes = 4000;
+    await logLines(30);
+    expect(await previousOlder().exists(), isTrue);
+    expect(await older().exists(), isTrue);
+
+    await log.clear();
+
+    expect(await previousOlder().exists(), isFalse);
+    expect(await previous().exists(), isFalse);
+    expect(await older().exists(), isFalse);
+    expect(log.sizeBytes, 0);
   });
 
   test('clear() empties it, and it goes on with new lines', () async {

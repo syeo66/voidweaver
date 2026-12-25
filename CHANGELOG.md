@@ -11,6 +11,12 @@ each release. A release with nothing a user would notice says so.
 
 ## Unreleased
 
+- Landscape: the album grids show whole covers with their names. The tabs moved to the side, the player controls take one row, and the covers are sized to fit.
+- The seek bar is taller, so it's easier to hit.
+- Fixed: if the saved login couldn't be read, the app could delete it and show the login screen without a word. It now says so, and lets you try again or log in again.
+- Fixed: Previous and Next could stop working for a while after the phone's clock was set back.
+- The session log keeps the earlier part of a long session instead of dropping it all when it's full.
+
 ## 1.3.21 - 2026-12-23
 
 - Fixed: pausing while the song was still buffering, e.g. on a bad connection, wasn't told to the server, so "now playing" went on showing it as playing.

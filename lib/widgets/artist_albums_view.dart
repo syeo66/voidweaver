@@ -6,7 +6,7 @@ import 'package:provider/provider.dart';
 import '../services/app_state.dart';
 import '../services/network_errors.dart';
 import '../services/subsonic_api.dart';
-import 'album_tile.dart';
+import 'album_grid.dart';
 import 'refresh_error.dart';
 import 'retry_message.dart';
 
@@ -115,17 +115,13 @@ class _ArtistAlbumsViewState extends State<ArtistAlbumsView> {
 
     return RefreshIndicator(
       onRefresh: () => _load(refresh: true),
-      child: GridView.builder(
-        padding: const EdgeInsets.all(16),
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 2,
-          childAspectRatio: 0.8,
-          crossAxisSpacing: 16,
-          mainAxisSpacing: 16,
-        ),
-        itemCount: _albums.length,
-        itemBuilder: (context, index) =>
-            AlbumGridTile(album: _albums[index], showArtist: false),
+      child: AlbumGrid(
+        albums: _albums,
+        showArtist: false,
+        // Less around the grid where there's little height
+        padding: MediaQuery.of(context).orientation == Orientation.landscape
+            ? 8
+            : 16,
       ),
     );
   }

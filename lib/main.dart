@@ -104,6 +104,9 @@ class _AppRouterState extends State<AppRouter> {
   bool _initialized = false;
   // Why the app couldn't start (its storage couldn't be read), until a retry
   bool _initFailed = false;
+  // It was the saved credentials: logging in again replaces them
+  bool _credentialsUnreadable = false;
+  bool _triedToLogInAgain = false;
   late final AppLifecycleListener _lifecycleListener;
 
   @override
@@ -136,16 +139,19 @@ class _AppRouterState extends State<AppRouter> {
   Future<void> _initializeApp() async {
     final appState = context.read<AppState>();
     var failed = false;
+    var credentialsUnreadable = false;
     try {
       await appState.initialize();
     } catch (e, stackTrace) {
       _log.severe('The app could not start', e, stackTrace);
       failed = true;
+      credentialsUnreadable = e is CredentialsUnreadableException;
     }
     if (mounted) {
       setState(() {
         _initialized = !failed;
         _initFailed = failed;
+        _credentialsUnreadable = credentialsUnreadable;
       });
       if (!failed) unawaited(_playRandomIfRequested());
     }
@@ -170,28 +176,66 @@ class _AppRouterState extends State<AppRouter> {
     unawaited(_initializeApp());
   }
 
+  /// Gives up on the saved credentials and goes on to the login screen
+  Future<void> _logInAgain() async {
+    setState(() {
+      _initFailed = false;
+      _triedToLogInAgain = true;
+    });
+    try {
+      await context.read<AppState>().discardSavedCredentials();
+    } catch (e, stackTrace) {
+      // Reading them fails again then, which shows this screen again
+      _log.warning('Could not remove the saved credentials', e, stackTrace);
+    }
+    if (mounted) await _initializeApp();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_initFailed) {
       return Scaffold(
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.error_outline, size: 48),
-                const SizedBox(height: 16),
-                const Text(
-                  'Voidweaver could not read its saved data.',
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: _retryInitialization,
-                  child: const Text('Try again'),
-                ),
-              ],
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.error_outline, size: 48),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Voidweaver could not read its saved data.',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: _retryInitialization,
+                    child: const Text('Try again'),
+                  ),
+                  if (_credentialsUnreadable) ...[
+                    const SizedBox(height: 24),
+                    const Text(
+                      'If that keeps failing, log in again. This removes the '
+                      'saved login.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton(
+                      onPressed: () => unawaited(_logInAgain()),
+                      child: const Text('Log in again'),
+                    ),
+                    if (_triedToLogInAgain) ...[
+                      const SizedBox(height: 16),
+                      const Text(
+                        "If that doesn't help either, clear the app's storage "
+                        "in Android's settings.",
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                  ],
+                ],
+              ),
             ),
           ),
         ),

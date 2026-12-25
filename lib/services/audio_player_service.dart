@@ -852,9 +852,14 @@ class AudioPlayerService extends ChangeNotifier {
 
   bool _canSkip() {
     final now = _clock();
-    if (_lastSkipTime != null &&
-        now.difference(_lastSkipTime!).inMilliseconds <= _skipDebounceMs) {
-      return false;
+    final last = _lastSkipTime;
+    if (last != null) {
+      final since = now.difference(last);
+      // Negative once the phone's clock was set back: no doubled event, and
+      // skips would be ignored until the clock caught up
+      if (!since.isNegative && since.inMilliseconds <= _skipDebounceMs) {
+        return false;
+      }
     }
     _lastSkipTime = now;
     return true;

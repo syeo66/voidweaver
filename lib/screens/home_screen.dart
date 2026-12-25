@@ -29,6 +29,13 @@ class _HomeScreenState extends State<HomeScreen> {
   static const int _artistsTabIndex = 1;
   static const int _nowPlayingTabIndex = 2;
 
+  // The tabs, in the bottom bar or, in landscape, the rail at the side
+  static const _tabs = [
+    (icon: Icons.library_music, label: 'Albums'),
+    (icon: Icons.person, label: 'Artists'),
+    (icon: Icons.music_note, label: 'Now Playing'),
+  ];
+
   int _currentIndex = 0;
 
   // Artists is built on its first visit (it loads the whole artist list),
@@ -56,7 +63,20 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _selectTab(int index) {
+    setState(() {
+      _currentIndex = index;
+      if (index == _artistsTabIndex) _artistsOpened = true;
+    });
+    if (index == _nowPlayingTabIndex) {
+      _scrollToCurrentTrackRequest.value++;
+    }
+  }
+
   Widget _buildScaffold(BuildContext context) {
+    // A phone in landscape has little height: the tabs go to the side
+    final isLandscape =
+        MediaQuery.of(context).orientation == Orientation.landscape;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Voidweaver'),
@@ -113,70 +133,96 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      body: Column(
+      body: Row(
         children: [
-          const CredentialsBanner(),
+          if (isLandscape) ...[
+            // Its labels grow only so far, like a bottom bar's: it takes its
+            // width from the content
+            MediaQuery.withClampedTextScaling(
+              maxScaleFactor: 1.3,
+              child: NavigationRail(
+                selectedIndex: _currentIndex,
+                onDestinationSelected: _selectTab,
+                labelType: NavigationRailLabelType.all,
+                // With large text they can be taller than the screen
+                scrollable: true,
+                destinations: [
+                  for (final tab in _tabs)
+                    NavigationRailDestination(
+                      icon: Icon(tab.icon),
+                      label: Text(tab.label),
+                    ),
+                ],
+              ),
+            ),
+            const VerticalDivider(width: 1),
+          ],
+          // Keyed, so the tabs keep their state when the rail comes and goes
           Expanded(
-            child: IndexedStack(
-              index: _currentIndex,
-              children: [
-                const AlbumList().withErrorBoundary(
-                  errorMessage: 'Failed to load albums. Please try refreshing.',
-                ),
-                if (_artistsOpened)
-                  ArtistScreen(isShown: _currentIndex == _artistsTabIndex)
-                      .withErrorBoundary(
-                        errorMessage:
-                            'Failed to load artists. Please try refreshing.',
-                      )
-                else
-                  const SizedBox.shrink(),
-                ErrorBoundary(
-                  errorMessage: 'Failed to load now playing screen.',
-                  child: _buildNowPlayingScreen(),
-                ),
-              ],
+            key: const ValueKey('content'),
+            // For the bottom inset in landscape, where no bar takes it
+            child: SafeArea(
+              top: false,
+              left: false,
+              child: Column(
+                children: [
+                  const CredentialsBanner(),
+                  Expanded(
+                    child: IndexedStack(
+                      index: _currentIndex,
+                      children: [
+                        const AlbumList().withErrorBoundary(
+                          errorMessage:
+                              'Failed to load albums. Please try refreshing.',
+                        ),
+                        if (_artistsOpened)
+                          ArtistScreen(
+                            isShown: _currentIndex == _artistsTabIndex,
+                          ).withErrorBoundary(
+                            errorMessage: 'Failed to load artists. Please try refreshing.',
+                          )
+                        else
+                          const SizedBox.shrink(),
+                        ErrorBoundary(
+                          errorMessage: 'Failed to load now playing screen.',
+                          child: _buildNowPlayingScreen(),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Consumer<AppState>(
+                    builder: (context, appState, child) {
+                      if (appState.audioPlayerService == null) {
+                        return const SizedBox.shrink();
+                      }
+                      return ChangeNotifierProvider.value(
+                        value: appState.audioPlayerService!,
+                        child: const PlayerControls().withErrorBoundary(
+                          errorMessage: 'Player controls encountered an error.',
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
             ),
           ),
-          Consumer<AppState>(
-            builder: (context, appState, child) {
-              if (appState.audioPlayerService == null) {
-                return const SizedBox.shrink();
-              }
-              return ChangeNotifierProvider.value(
-                value: appState.audioPlayerService!,
-                child: const PlayerControls().withErrorBoundary(
-                  errorMessage: 'Player controls encountered an error.',
-                ),
-              );
-            },
-          ),
         ],
       ),
-      bottomNavigationBar: BottomNavigationBar(
-        type: BottomNavigationBarType.fixed,
-        currentIndex: _currentIndex,
-        onTap: (index) {
-          setState(() {
-            _currentIndex = index;
-            if (index == _artistsTabIndex) _artistsOpened = true;
-          });
-          if (index == _nowPlayingTabIndex) {
-            _scrollToCurrentTrackRequest.value++;
-          }
-        },
-        items: const [
-          BottomNavigationBarItem(
-            icon: Icon(Icons.library_music),
-            label: 'Albums',
-          ),
-          BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Artists'),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.music_note),
-            label: 'Now Playing',
-          ),
-        ],
-      ),
+      bottomNavigationBar: isLandscape
+          ? null
+          : BottomNavigationBar(
+              type: BottomNavigationBarType.fixed,
+              currentIndex: _currentIndex,
+              onTap: _selectTab,
+              items: [
+                for (final tab in _tabs)
+                  BottomNavigationBarItem(
+                    icon: Icon(tab.icon),
+                    label: tab.label,
+                  ),
+              ],
+            ),
     );
   }
 

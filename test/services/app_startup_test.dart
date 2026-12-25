@@ -132,6 +132,49 @@ void main() {
     expect(notifications, 2);
   });
 
+  group('credentials that cannot be read', () {
+    late _UnreadableStorage storage;
+    late AppState starting;
+
+    setUp(() {
+      storage = _UnreadableStorage(
+        savedCredentials('https://127.0.0.1:1', 'alice', 'secret'),
+      );
+      FlutterSecureStoragePlatform.instance = storage;
+      starting = AppState();
+      addTearDown(starting.dispose);
+    });
+
+    test('fail the start and are kept, for another try', () async {
+      await expectLater(
+        starting.initialize(),
+        throwsA(isA<CredentialsUnreadableException>()),
+      );
+      expect(starting.isConfigured, isFalse);
+      // The plugin mustn't delete them either
+      expect(storage.readOptions.single['resetOnError'], 'false');
+      expect(storage.deleteOptions, isEmpty);
+
+      storage.broken = false;
+      await starting.initialize();
+      expect(starting.isConfigured, isTrue);
+      await pumpUntil(() => !starting.isLoading, reason: 'the albums to load');
+    });
+
+    test('are removed when asked, with a reset', () async {
+      await expectLater(
+        starting.initialize(),
+        throwsA(isA<CredentialsUnreadableException>()),
+      );
+
+      await starting.discardSavedCredentials();
+      await starting.initialize();
+
+      expect(storage.deleteOptions.single['resetOnError'], 'true');
+      expect(starting.isConfigured, isFalse);
+    });
+  });
+
   test(
     'a logout that cannot remove the credentials still clears the rest',
     () async {
@@ -152,6 +195,35 @@ void main() {
       expect(prefs.containsKey('playbackQueue'), isFalse);
     },
   );
+}
+
+/// Secure storage that can't be read while [broken], like a Keystore error.
+/// Notes the options it's called with.
+class _UnreadableStorage extends TestFlutterSecureStoragePlatform {
+  _UnreadableStorage(super.data);
+
+  bool broken = true;
+  final readOptions = <Map<String, String>>[];
+  final deleteOptions = <Map<String, String>>[];
+
+  @override
+  Future<String?> read({
+    required String key,
+    required Map<String, String> options,
+  }) async {
+    readOptions.add(options);
+    if (broken) {
+      throw PlatformException(code: 'keystore', message: 'unavailable');
+    }
+    return super.read(key: key, options: options);
+  }
+
+  @override
+  Future<void> deleteAll({required Map<String, String> options}) async {
+    deleteOptions.add(options);
+    broken = false;
+    await super.deleteAll(options: options);
+  }
 }
 
 /// Secure storage whose deleteAll() fails, like a Keystore error

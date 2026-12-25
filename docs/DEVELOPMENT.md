@@ -80,9 +80,9 @@ State is managed with Provider. Services take optional dependencies (`Voidweaver
 
 `lib/services/session_log.dart`: every record from `fine` up, whatever the console prints, also in release builds, goes to `session.log` in the app's documents directory, for users to send (Settings → Session Log → Export, through the share sheet). Nothing leaves the device.
 
-- Each start moves the last run's file to `session.previous.log`, replacing the one before, and starts a new one with a header (app version, OS, start time). So the log holds this run and the previous one, which a process killed in the background or a crash would otherwise lose.
+- Each start moves the last run's log to `session.previous.log`, replacing the one before, and starts a new one with a header (app version, OS, start time). So the log holds this run and the previous one, which a process killed in the background or a crash would otherwise lose.
 - Lines logged before the file is open are kept in memory and written after the header.
-- Over 5 MB the file starts over, with the header again and a note.
+- A run's log takes at most 5 MB, in two files: when `session.log` reaches half of that, it's renamed to `session.older.log` and a new one starts, with the header again and a note. So at least the last 2.5 MB are there. The next start renames that one to `session.previous.older.log`. If the rename fails, the file stays as it is and new lines are dropped until it works.
 - Lines go through `formatLogRecord()`, so credentials are redacted.
 - Native messages (ExoPlayer, Media3) aren't in it: logcat only.
 
@@ -92,6 +92,14 @@ State is managed with Provider. Services take optional dependencies (`Voidweaver
 - On Android 11 and newer, Android's own record of why a process ended (`ApplicationExitInfo`: low memory, ANR, native crash, force stop).
 
 Each entry is reported once and comes right after the header, next to `session.previous.log`, which stops at the kill; a Java crash gives two entries, the saved stack and Android's exit record. Crashes and kills of a process that was playing are warnings; a user's stop and the cleanup of a cached process are info.
+
+## Unreadable credentials
+
+The credentials are in `flutter_secure_storage`, with `resetOnError: false`: by default the plugin deletes everything when a read fails, which would log out for good over an error that may pass. A failed read makes `AppState.initialize()` throw `CredentialsUnreadableException`, and the start screen offers **Try again** and **Log in again**. The latter (`AppState.discardSavedCredentials()`) calls `deleteAll` with `resetOnError: true`. What that gets past (plugin 11.2.0):
+
+- A saved value that can't be decrypted: deleted.
+- A stored key that doesn't fit the Keystore's (the cipher can't be set up with `BadPaddingException`, `InvalidKeyException` or `IllegalBlockSizeException`): the plugin caches its setup only once it worked, so the delete tries again with the reset on and replaces keys and data.
+- Other Keystore errors: the plugin has no reset for them. The screen then says to clear the app's storage in Android's settings.
 
 ## Rejected credentials
 

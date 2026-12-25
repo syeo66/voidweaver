@@ -127,6 +127,19 @@ class AlbumGridTile extends StatefulWidget {
 
   const AlbumGridTile({super.key, required this.album, this.showArtist = true});
 
+  static const _textPadding = 8.0;
+
+  /// The height of the two lines below the cover, with their padding
+  static double textHeight(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final scaler = MediaQuery.textScalerOf(context);
+    double line(TextStyle? style) =>
+        scaler.scale(style?.fontSize ?? 14) * (style?.height ?? 1.5);
+    return 2 * _textPadding +
+        line(textTheme.bodyMedium) +
+        line(textTheme.bodySmall);
+  }
+
   @override
   State<AlbumGridTile> createState() => _AlbumGridTileState();
 }
@@ -184,7 +197,7 @@ class _AlbumGridTileState extends State<AlbumGridTile> with _PlaysAlbum {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.all(8),
+              padding: const EdgeInsets.all(AlbumGridTile._textPadding),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

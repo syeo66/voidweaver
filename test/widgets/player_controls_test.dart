@@ -253,6 +253,24 @@ void main() {
     }
   });
 
+  // Checked here: the accessibility guideline skips what touches the screen's
+  // edge, as the seek bar does in portrait
+  for (final size in const [Size(400, 800), Size(800, 400)]) {
+    final orientation = size.width > size.height ? 'landscape' : 'portrait';
+    testWidgets('the seek bar is easy to hit in $orientation', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      await pumpControls(tester);
+      await playAlbum(tester);
+
+      expect(
+        tester.getSize(find.byType(Slider)).height,
+        greaterThanOrEqualTo(kMinInteractiveDimension),
+      );
+    });
+  }
+
   testWidgets('moving the slider seeks', (tester) async {
     await pumpControls(tester);
     await playAlbum(tester);

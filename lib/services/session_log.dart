@@ -17,7 +17,7 @@ final _log = Logger('session_log');
 /// The log of this run of the app, for the user to export and share when
 /// something went wrong (Settings → Session Log). Every log record of every
 /// logger from [level] up goes to a file. Each start moves the last run's
-/// file to [previousFileName], replacing the one before, so the log holds
+/// log to [previousFileName], replacing the one before, so the log holds
 /// this run and the previous one: a run Android ended in the background (or
 /// a crash) can still be exported after reopening the app. Fed by
 /// [setUpLogging].
@@ -37,8 +37,18 @@ class SessionLog extends ChangeNotifier {
   static const String fileName = 'session.log';
   static const String previousFileName = 'session.previous.log';
 
-  /// When the file grows past this, it starts over, with the header again
-  /// and a line saying so
+  /// This run's lines before those in [fileName], once it has outgrown one
+  /// file
+  static const String olderFileName = 'session.older.log';
+
+  /// The last run's [olderFileName]
+  static const String previousOlderFileName = 'session.previous.older.log';
+
+  /// What a run's log takes at most, in two files of half of it. When the
+  /// current one is full, it becomes the older one, replacing that, and starts
+  /// over with the header again and a line saying so. So at least the last
+  /// half is there. If it can't be renamed, it stays as it is, and lines are
+  /// dropped until that works.
   static const int defaultMaxBytes = 5 * 1024 * 1024;
 
   @visibleForTesting
@@ -53,14 +63,17 @@ class SessionLog extends ChangeNotifier {
   RandomAccessFile? _file;
   String? _path;
   String? _previousPath;
+  String? _olderPath;
+  String? _previousOlderPath;
   String _headerLine = '';
   bool _unavailable = false;
   int _bytes = 0;
+  int _olderBytes = 0;
   // Writes run one after the other
   Future<void> _writes = Future.value();
 
   /// Size of what this run has logged so far, in bytes
-  int get sizeBytes => _bytes;
+  int get sizeBytes => _olderBytes + _bytes;
 
   /// Starts this run's log: keeps the last run's as the previous one,
   /// writes a header, then the lines logged so far. Once per process; later
@@ -77,17 +90,16 @@ class SessionLog extends ChangeNotifier {
       await _removeReplayGainLog(dir);
       final path = '${dir.path}/$fileName';
       final previous = '${dir.path}/$previousFileName';
-      final last = File(path);
-      if (await last.exists()) {
-        await last.rename(previous);
-      } else {
-        // No last run: an older previous one would pass for it
-        final older = File(previous);
-        if (await older.exists()) await older.delete();
-      }
+      final older = '${dir.path}/$olderFileName';
+      final previousOlder = '${dir.path}/$previousOlderFileName';
+      // Renamed, not joined: that needs no space on a full phone
+      await _moveOrDelete(path, previous);
+      await _moveOrDelete(older, previousOlder);
       file = await File(path).open(mode: FileMode.write);
       _path = path;
       _previousPath = previous;
+      _olderPath = older;
+      _previousOlderPath = previousOlder;
     } catch (e) {
       _unavailable = true;
       _pending.clear();
@@ -101,6 +113,18 @@ class SessionLog extends ChangeNotifier {
       _enqueue(line);
     }
     _pending.clear();
+  }
+
+  /// Moves the last run's file at [from] to [to]. Without one, removes [to]:
+  /// an earlier run's would pass for it.
+  Future<void> _moveOrDelete(String from, String to) async {
+    final source = File(from);
+    if (await source.exists()) {
+      await source.rename(to);
+      return;
+    }
+    final stale = File(to);
+    if (await stale.exists()) await stale.delete();
   }
 
   /// The app's name and version for the header. On a device the first
@@ -158,22 +182,38 @@ class SessionLog extends ChangeNotifier {
   }
 
   Future<void> _write(String line) async {
-    final file = _file;
+    var file = _file;
     if (file == null) return;
     final bytes = utf8.encode(line);
-    if (_bytes + bytes.length > maxBytes) {
-      await file.truncate(0);
-      await file.setPosition(0);
-      _bytes = 0;
+    if (_bytes + bytes.length > maxBytes ~/ 2) {
+      file = await _startOver(file);
       final note = utf8.encode(
         '$_headerLine${DateTime.now().toIso8601String()}  === Size limit '
-        'reached, earlier lines of this session dropped ===\n',
+        'reached, only the part before this one is kept ===\n',
       );
       await file.writeFrom(note);
       _bytes += note.length;
     }
     await file.writeFrom(bytes);
     _bytes += bytes.length;
+  }
+
+  /// Makes [full] the older part and returns the new, empty file. Throws if
+  /// that fails, with the lines still in the current one.
+  Future<RandomAccessFile> _startOver(RandomAccessFile full) async {
+    final path = _path!;
+    await full.close();
+    var renamed = false;
+    try {
+      await File(path).rename(_olderPath!);
+      renamed = true;
+      _olderBytes = _bytes;
+      _bytes = 0;
+    } finally {
+      _file = await File(path)
+          .open(mode: renamed ? FileMode.write : FileMode.append);
+    }
+    return _file!;
   }
 
   /// Completes when everything logged so far is written
@@ -188,16 +228,18 @@ class SessionLog extends ChangeNotifier {
   /// lines logged from now on.
   Future<void> clear() async {
     await _started;
-    final file = _file;
-    final previous = _previousPath;
+    final others = [?_previousOlderPath, ?_previousPath, ?_olderPath];
     _writes = _writes
         .then((_) async {
+          // Looked up here: a write before this may have started a new file
+          final file = _file;
           if (file == null) return;
           await file.truncate(0);
           await file.setPosition(0);
           _bytes = 0;
-          if (previous != null && await File(previous).exists()) {
-            await File(previous).delete();
+          _olderBytes = 0;
+          for (final path in others) {
+            if (await File(path).exists()) await File(path).delete();
           }
         })
         .catchError((Object e) {
@@ -208,8 +250,10 @@ class SessionLog extends ChangeNotifier {
   }
 
   /// Size of the previous run's log, 0 if there's none
-  Future<int> previousSizeBytes() async {
-    final path = _previousPath;
+  Future<int> previousSizeBytes() async =>
+      await _sizeOf(_previousOlderPath) + await _sizeOf(_previousPath);
+
+  Future<int> _sizeOf(String? path) async {
     if (path == null) return 0;
     try {
       final file = File(path);
@@ -227,10 +271,14 @@ class SessionLog extends ChangeNotifier {
       await flush();
       final path = _path;
       if (path == null) return false;
-      final previous = _previousPath;
+      final older = _olderPath;
       final files = [
-        if (previous != null && await previousSizeBytes() > 0)
-          XFile(previous, mimeType: 'text/plain'),
+        // Oldest first
+        for (final previous in [?_previousOlderPath, ?_previousPath])
+          if (await _sizeOf(previous) > 0)
+            XFile(previous, mimeType: 'text/plain'),
+        if (older != null && _olderBytes > 0)
+          XFile(older, mimeType: 'text/plain'),
         if (_bytes > 0) XFile(path, mimeType: 'text/plain'),
       ];
       if (files.isEmpty) return false;
@@ -257,10 +305,13 @@ class SessionLog extends ChangeNotifier {
     _file = null;
     _path = null;
     _previousPath = null;
+    _olderPath = null;
+    _previousOlderPath = null;
     _headerLine = '';
     _started = null;
     _unavailable = false;
     _bytes = 0;
+    _olderBytes = 0;
     _pending.clear();
     _writes = Future.value();
     maxBytes = defaultMaxBytes;

@@ -1,5 +1,9 @@
 // This is a basic Flutter widget test for Voidweaver.
 
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_secure_storage/test/test_flutter_secure_storage_platform.dart';
+import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage_platform_interface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -14,6 +18,10 @@ import 'package:voidweaver/services/app_state.dart';
 import 'test_helpers/waiting.dart';
 
 void main() {
+  // Nobody logged in. Without it the credentials can't be read, which stops
+  // the start.
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+
   testWidgets('App can be instantiated without errors', (
     WidgetTester tester,
   ) async {
@@ -109,6 +117,53 @@ void main() {
     );
   });
 
+  testWidgets('App offers to log in again when the saved login can\'t be '
+      'read', (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStoragePlatform.instance = _UnreadableStorage();
+
+    await tester.pumpWidget(const MyApp());
+    await pumpFramesUntil(
+      tester,
+      () => find.text('Log in again').evaluate().isNotEmpty,
+      reason: 'the login to be offered',
+    );
+    expect(find.byType(LoginScreen), findsNothing);
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+
+    await tester.tap(find.text('Log in again'));
+    await pumpFramesUntil(
+      tester,
+      () => find.byType(LoginScreen).evaluate().isNotEmpty,
+      reason: 'the login screen',
+    );
+  });
+
+  testWidgets('App says what else to try when logging in again fails', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStoragePlatform.instance = _UnreadableStorage(canReset: false);
+
+    await tester.pumpWidget(const MyApp());
+    await pumpFramesUntil(
+      tester,
+      () => find.text('Log in again').evaluate().isNotEmpty,
+      reason: 'the login to be offered',
+    );
+    final hint = find.textContaining("clear the app's storage");
+    expect(hint, findsNothing);
+
+    await tester.tap(find.text('Log in again'));
+    await pumpFramesUntil(
+      tester,
+      () => hint.evaluate().isNotEmpty,
+      reason: 'the hint',
+    );
+    expect(find.byType(LoginScreen), findsNothing);
+  });
+
   testWidgets('shows progress, not the home screen, while logging out', (
     WidgetTester tester,
   ) async {
@@ -126,6 +181,31 @@ void main() {
     expect(find.byType(HomeScreen), findsNothing);
     expect(find.byType(LoginScreen), findsNothing);
   });
+}
+
+/// Secure storage that can't be read until it's been emptied
+class _UnreadableStorage extends TestFlutterSecureStoragePlatform {
+  _UnreadableStorage({this.canReset = true}) : super({});
+
+  /// Whether deleting everything makes it readable again
+  final bool canReset;
+
+  bool _broken = true;
+
+  @override
+  Future<String?> read({
+    required String key,
+    required Map<String, String> options,
+  }) async {
+    if (_broken) throw PlatformException(code: 'keystore');
+    return super.read(key: key, options: options);
+  }
+
+  @override
+  Future<void> deleteAll({required Map<String, String> options}) async {
+    if (!canReset) throw PlatformException(code: 'keystore');
+    _broken = false;
+  }
 }
 
 /// A store that can't be read
