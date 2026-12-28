@@ -19,8 +19,8 @@
 // album or a single song, and change the password: the stream URLs of the
 // player's items then carry an outdated one, and fail unless cached. Some
 // albums have to be fetched first, which takes a while and can fail, also
-// several at once: only the last start counts, and one that fails must leave
-// the current queue as it was.
+// several at once: only the last start counts, one that fails must leave
+// the current queue as it was, and a pause or stop meanwhile holds.
 //
 // A failure prints its seed and the actions. Replay one, with the service's
 // log lines between the actions:
@@ -234,6 +234,9 @@ class _Run {
   var albumStarts = 0;
   // Starts of an album or a song so far: the last one takes over
   var queueRequests = 0;
+  // Whether a pause or stop since the last start was requested holds for it,
+  // while its songs are fetched; null if the model can't tell
+  bool? fetchHeld = false;
   // Albums whose songs are being fetched, and their playAlbum() calls that
   // haven't completed yet
   final fetches = <_Fetch>[];
@@ -638,6 +641,7 @@ class _Run {
       // target). Plays unless a pause during the skip holds: the intent
       // stays as it is.
       if (_passesDebounce() != false) {
+        if (fetchHeld != false) fetchHeld = null;
         lastSkipPossible = now;
         rewound = null;
       }
@@ -662,8 +666,10 @@ class _Run {
         return;
       case true:
         lastSkipSure = lastSkipPossible = now;
+        fetchHeld = false;
         _setIntent(_Intent.play);
       case null:
+        if (fetchHeld != false) fetchHeld = null;
         lastSkipPossible = now;
         intent = _Intent.unknown;
     }
@@ -672,6 +678,7 @@ class _Run {
   void _onPress(SystemCommandType type) {
     switch (type) {
       case SystemCommandType.play:
+        fetchHeld = false;
         // Does nothing without a queue (e.g. a restore still reading it)
         if (service.playlist.isEmpty) break;
         if (restoring) playDuringRestore = true;
@@ -684,6 +691,7 @@ class _Run {
         }
       case SystemCommandType.pause:
       case SystemCommandType.stop:
+        fetchHeld = true;
         intent = _Intent.pause;
       case SystemCommandType.next:
         _onSkip(next: true);
@@ -815,6 +823,7 @@ class _Run {
     await pumpEventQueue(times: 1);
     final album = _newAlbum();
     final fetch = _Fetch(++queueRequests, album, overlaps: fetches.isNotEmpty);
+    fetchHeld = false;
     fetches.add(fetch);
     fetchingStarts++;
     _press(
@@ -847,7 +856,11 @@ class _Run {
       if (last) {
         fetch.takesOver = true;
         albumStarts++;
-        _setIntent(_Intent.play, queue: fetch.album.songs);
+        _setIntent(switch (fetchHeld) {
+          true => _Intent.pause,
+          false => _Intent.play,
+          null => _Intent.unknown,
+        }, queue: fetch.album.songs);
       }
       fetch.done.complete(fetch.album);
     }

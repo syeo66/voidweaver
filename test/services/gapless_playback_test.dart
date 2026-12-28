@@ -399,6 +399,117 @@ void main() {
     });
   });
 
+  group('commands while a new queue is fetched', () {
+    late Completer<List<Song>> songs;
+    late Future<void> start;
+
+    setUp(() async {
+      cache.reachable = false;
+      songs = Completer<List<Song>>();
+      when(mockApi.getRandomSongs(any)).thenAnswer((_) => songs.future);
+      await service.playAlbum(albumOf(2));
+      await until(
+        () => service.playbackState == PlaybackState.playing,
+        'the album plays',
+      );
+      start = service.playRandomSongs();
+    });
+
+    Future<void> fetched() async {
+      songs.complete([song('r1'), song('r2')]);
+      await start;
+      await pumpEventQueue();
+    }
+
+    test('a pause holds for the new queue, until Play', () async {
+      await service.pause();
+      await fetched();
+
+      expect(service.playlist.map((s) => s.id), ['r1', 'r2']);
+      expect(service.currentSong?.id, 'r1');
+      expect(player.playing, isFalse);
+      expect(service.playbackState, PlaybackState.paused);
+
+      await service.play();
+      await until(
+        () => service.playbackState == PlaybackState.playing,
+        'the new queue plays',
+      );
+      expect(player.sequenceSources, [urlFor('r1'), urlFor('r2')]);
+    });
+
+    test('a stop keeps the new queue from loading, until Play', () async {
+      await service.stop();
+      await fetched();
+
+      expect(service.playlist.map((s) => s.id), ['r1', 'r2']);
+      expect(service.currentSong?.id, 'r1');
+      expect(player.playing, isFalse);
+      expect(player.processingState, ProcessingState.idle);
+      expect(service.playbackState, PlaybackState.stopped);
+
+      await service.play();
+      await until(
+        () => service.playbackState == PlaybackState.playing,
+        'the new queue plays',
+      );
+      expect(player.sequenceSources, [urlFor('r1'), urlFor('r2')]);
+    });
+
+    test('a stop holds after a skip loaded the old queue again', () async {
+      afterSkipDebounce();
+      player.seekGate = Completer();
+      final skip = service.next();
+      await until(() => service.currentIndex == 1, 'the skip starts');
+      await service.stop();
+      // Reaches its target paused, which loads the player again
+      player.seekGate!.complete();
+      player.seekGate = null;
+      await skip;
+      await fetched();
+
+      expect(player.processingState, ProcessingState.idle);
+      expect(service.playbackState, PlaybackState.stopped);
+    });
+
+    test('the sleep timer running out holds too', () async {
+      service.startSleepTimer(const Duration(milliseconds: 1));
+      await until(() => !player.playing, 'the timer pauses');
+      await fetched();
+
+      expect(service.currentSong?.id, 'r1');
+      expect(player.playing, isFalse);
+    });
+
+    test('Play after a pause lets the new queue play', () async {
+      await service.pause();
+      await service.play();
+      await fetched();
+
+      expect(service.currentSong?.id, 'r1');
+      expect(player.playing, isTrue);
+    });
+
+    test('a skip after a pause lets the new queue play', () async {
+      await service.pause();
+      afterSkipDebounce();
+      await service.next();
+      await fetched();
+
+      expect(service.currentSong?.id, 'r1');
+      expect(player.playing, isTrue);
+    });
+
+    test('a pause does not carry over to a later start', () async {
+      await service.pause();
+      await service.playAlbum(albumOf(3));
+      await fetched();
+
+      expect(service.playlist, hasLength(3));
+      expect(player.playing, isTrue);
+    });
+  });
+
   group('ReplayGain', () {
     test('gives every track its own gain before playback starts', () async {
       cache.reachable = false;

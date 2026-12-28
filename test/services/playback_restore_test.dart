@@ -376,6 +376,40 @@ void main() {
         return (await reader.loadPlaybackState())?.currentPosition;
       }
 
+      test('a new queue that arrives paused is saved', () async {
+        final fetch = Completer<List<Song>>();
+        when(mockApi.getRandomSongs(any)).thenAnswer((_) => fetch.future);
+        final persistence = await newPersistence();
+        service = AudioPlayerService(
+          mockApi,
+          mockSettingsService,
+          audioPlayer: mockAudioPlayer,
+          scrobbleQueue: scrobbleQueue,
+          persistence: persistence,
+          clock: mockAudioPlayer.clock,
+        );
+        await service.playSong(song);
+        final start = service.playRandomSongs();
+        await service.pause();
+        fetch.complete([
+          Song(
+            id: 'random1',
+            title: 'Random',
+            artist: 'Artist',
+            album: 'Album',
+            replayGainTrackGain: -6.0,
+          ),
+        ]);
+        await start;
+
+        await pumpUntil(() async {
+          final reader = PlaybackPersistenceService(directory: storage);
+          await reader.initialize();
+          final saved = await reader.loadPlaybackState();
+          return saved?.playlist.single.id == 'random1';
+        }, reason: 'the new queue to be saved');
+      });
+
       test('a seek while paused is saved', () async {
         service = AudioPlayerService(
           mockApi,

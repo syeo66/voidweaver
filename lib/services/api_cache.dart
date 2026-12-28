@@ -15,6 +15,9 @@ class CacheEntry<T> {
   final DateTime expiresAt;
   final String key;
 
+  /// When the data was stored; null in entries persisted by earlier versions
+  final DateTime? storedAt;
+
   /// The version of the server's data this was fetched at, see
   /// [ApiCache.getOrFetch]
   final String? version;
@@ -23,16 +26,21 @@ class CacheEntry<T> {
     required this.data,
     required this.expiresAt,
     required this.key,
+    this.storedAt,
     this.version,
   });
 
-  /// Whether the entry has expired at [now]
-  bool isExpiredAt(DateTime now) => now.isAfter(expiresAt);
+  /// Whether the entry has expired at [now]. Also if [now] is before it was
+  /// stored: the clock was set back, and the entry would stay fresh until the
+  /// clock caught up.
+  bool isExpiredAt(DateTime now) =>
+      now.isAfter(expiresAt) || (storedAt?.isAfter(now) ?? false);
 
   Map<String, dynamic> toJson() => {
     'data': data,
     'expiresAt': expiresAt.toIso8601String(),
     'key': key,
+    if (storedAt != null) 'storedAt': storedAt!.toIso8601String(),
     if (version != null) 'version': version,
   };
 
@@ -44,6 +52,7 @@ class CacheEntry<T> {
       data: fromJsonData(json['data']),
       expiresAt: DateTime.parse(json['expiresAt'] as String),
       key: json['key'] as String,
+      storedAt: DateTime.tryParse(json['storedAt'] as String? ?? ''),
       version: json['version'] as String?,
     );
   }
@@ -264,6 +273,7 @@ class ApiCache {
             data: result,
             expiresAt: _clock().add(cacheDuration),
             key: key,
+            storedAt: _clock(),
             version: currentVersion,
           ),
         );
@@ -276,6 +286,7 @@ class ApiCache {
           data: result,
           expiresAt: _clock().add(cacheDuration),
           key: key,
+          storedAt: _clock(),
           version: currentVersion,
         );
         _remember(key, entry);

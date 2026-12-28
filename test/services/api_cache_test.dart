@@ -115,6 +115,31 @@ void main() {
       expect(callCount, 2);
     });
 
+    for (final restart in [false, true]) {
+      test('an entry from before the clock was set back is fetched again'
+          '${restart ? ', also after a restart' : ''}', () async {
+        var fetches = 0;
+        var current = cache;
+        Future<String> load() => current.getOrFetch<String>(
+          'endpoint',
+          null,
+          () async => 'fetch ${++fetches}',
+          cacheDuration: const Duration(minutes: 3),
+          usePersistentCache: true,
+        );
+        await load();
+
+        // The clock was a year ahead, and is corrected
+        now = now.subtract(const Duration(days: 365));
+        if (restart) {
+          current = ApiCache.forTesting(clock: clock, directory: directory);
+        }
+        expect(await load(), 'fetch 2');
+        // The new entry is kept as usual
+        expect(await load(), 'fetch 2');
+      });
+    }
+
     test('should generate consistent cache keys', () async {
       const endpoint = 'test_endpoint';
       const params1 = {'b': '2', 'a': '1'};

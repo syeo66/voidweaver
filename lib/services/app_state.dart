@@ -484,7 +484,10 @@ class AppState extends ChangeNotifier {
     final interval = type == AlbumListType.recent
         ? _recentSyncInterval
         : _syncInterval;
-    return _clock().difference(lastSync) >= interval;
+    final since = _clock().difference(lastSync);
+    // Negative once the phone's clock was set back: the sync would wait until
+    // the clock caught up
+    return since.isNegative || since >= interval;
   }
 
   /// The server counted a play of this login: "Recently played" has changed.

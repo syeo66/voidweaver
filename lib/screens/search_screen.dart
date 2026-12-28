@@ -98,6 +98,7 @@ class _SearchScreenState extends State<SearchScreen>
           _query = query.trim();
           _limit = SubsonicApi.defaultSearchLimit;
           _isLoading = false;
+          _showResults(result);
         });
       }
     } catch (e) {
@@ -111,6 +112,14 @@ class _SearchScreenState extends State<SearchScreen>
         });
       }
     }
+  }
+
+  /// Goes to the first tab with results, if the one shown has none
+  void _showResults(SearchResult result) {
+    final tabs = [result.artists, result.albums, result.songs];
+    if (tabs[_tabController.index].isNotEmpty) return;
+    final first = tabs.indexWhere((results) => results.isNotEmpty);
+    if (first >= 0) _tabController.index = first;
   }
 
   static const _maxLimit = 500;
@@ -201,8 +210,9 @@ class _SearchScreenState extends State<SearchScreen>
   }
 
   /// Plays a tapped [result], showing a spinner on it, and returns to the
-  /// home screen once [play] says it started. A tap on any result while one
-  /// is starting is ignored.
+  /// home screen once [play] says it started, unless the user has left the
+  /// search meanwhile (Back, or a screen opened over it). A tap on any result
+  /// while one is starting is ignored.
   Future<void> _startPlaying(
     Object result,
     Future<bool> Function() play,
@@ -210,7 +220,9 @@ class _SearchScreenState extends State<SearchScreen>
     if (_starting != null) return;
     setState(() => _starting = result);
     try {
-      if (await play() && mounted) {
+      // Still mounted while it closes after Back: pop() would then close
+      // the home screen
+      if (await play() && mounted && ModalRoute.of(context)!.isCurrent) {
         Navigator.of(context).pop(); // Return to home screen
       }
     } finally {

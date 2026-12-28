@@ -393,6 +393,47 @@ void main() {
       expect(onHome(tester), isTrue);
     });
 
+    testWidgets('closes only itself, not the screen below after Back', (
+      tester,
+    ) async {
+      await openSearch(tester);
+      await showTab(tester, 'Songs (1)');
+      await tester.tap(find.text('Some Song'));
+      await tester.pump();
+
+      // The song starts while the search screen is still closing
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pump(const Duration(milliseconds: 50));
+      player.result.complete();
+      await tester.pumpAndSettle();
+
+      expect(onHome(tester), isTrue);
+    });
+
+    testWidgets('leaves a screen opened over it while the song started', (
+      tester,
+    ) async {
+      await openSearch(tester);
+      await showTab(tester, 'Songs (1)');
+      await tester.tap(find.text('Some Song'));
+      await tester.pump();
+
+      unawaited(
+        tester
+            .state<NavigatorState>(find.byType(Navigator))
+            .push(
+              MaterialPageRoute<void>(
+                builder: (_) => const Scaffold(body: Text('Other screen')),
+              ),
+            ),
+      );
+      await tester.pumpAndSettle();
+      player.result.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Other screen'), findsOneWidget);
+    });
+
     testWidgets('a failed song shows why, in the error colour', (tester) async {
       await openSearch(tester);
       await showTab(tester, 'Songs (1)');
@@ -418,6 +459,45 @@ void main() {
       await tester.pump();
       expect(player.songs, [song, song]);
     });
+  });
+
+  testWidgets('opens the first tab with results, and keeps the chosen one', (
+    tester,
+  ) async {
+    final album = Album(id: 'al-1', name: 'Some Album', artist: 'Someone');
+    final song = Song(
+      id: 's-1',
+      title: 'Some Song',
+      artist: 'Someone',
+      album: 'Some Album',
+    );
+    when(mockApi.search('songs')).thenAnswer(
+      (_) async => SearchResult(artists: [], albums: [], songs: [song]),
+    );
+    when(mockApi.search('both')).thenAnswer(
+      (_) async => SearchResult(artists: [], albums: [album], songs: [song]),
+    );
+    when(mockApi.search('albums')).thenAnswer(
+      (_) async => SearchResult(artists: [], albums: [album], songs: []),
+    );
+    await tester.pumpWidget(screen());
+    Future<void> search(String query) async {
+      await tester.enterText(find.byType(TextField), query);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+    }
+
+    await search('songs');
+    expect(find.text('Some Song'), findsOneWidget);
+
+    // Albums match too now: the tab with results stays
+    await search('both');
+    expect(find.text('Some Song'), findsOneWidget);
+
+    // No songs any more: on to what there is
+    await search('albums');
+    expect(find.text('Some Album'), findsOneWidget);
+    expect(find.text('No songs found'), findsNothing);
   });
 
   testWidgets('stops loading when logged out', (tester) async {

@@ -151,5 +151,17 @@ void main() {
       expect(server.requestsTo('getScanStatus'), hasLength(checks + 1));
       expect(server.requestsTo('getAlbumList2'), hasLength(lists));
     });
+
+    test('a sync is due after the clock was set back', () async {
+      final lists = server.requestsTo('getAlbumList2').length;
+
+      now = now.subtract(const Duration(days: 365));
+      showAgain();
+      expect(appState.syncStatus, SyncStatus.syncing);
+      await syncFinished();
+      expect(appState.syncStatus, SyncStatus.success);
+      expect(server.requestsTo('getAlbumList2'), hasLength(lists + 1));
+      expect(appState.lastSyncTime, now);
+    });
   });
 }

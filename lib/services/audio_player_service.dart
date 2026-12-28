@@ -94,10 +94,10 @@ class AudioPlayerService extends ChangeNotifier {
   // was started from
   late final PlaybackStateKeeper _stateKeeper;
 
-  // Incremented whenever a new queue is requested (an album, random songs,
-  // a song); a start whose songs arrive after a newer request is dropped,
-  // see _startQueue()
-  int _queueRequests = 0;
+  // The latest start still fetching its songs, with what was pressed since.
+  // A newer request (an album, random songs, a song) replaces it, and its
+  // songs are dropped when they arrive, see _startQueue()
+  _PendingStart? _pendingStart;
 
   // Skips
   DateTime? _lastSkipTime;
@@ -434,14 +434,15 @@ class AudioPlayerService extends ChangeNotifier {
   /// Replaces the queue with the songs [fetch] returns and plays it from the
   /// start. Shows loading meanwhile. If [fetch] fails (e.g. offline), the
   /// current queue keeps playing, or stays paused, as if nothing happened.
-  /// Only the last of several starts in a row takes over.
+  /// Only the last of several starts in a row takes over. A pause() or stop()
+  /// meanwhile also holds for the new queue.
   Future<void> _startQueue(
     String description,
     QueueSource source,
     String sourceId,
     Future<List<Song>> Function() fetch,
   ) async {
-    final request = ++_queueRequests;
+    final start = _pendingStart = _PendingStart();
     _showsFetch = true;
     notifyListeners();
 
@@ -451,38 +452,53 @@ class AudioPlayerService extends ChangeNotifier {
     } catch (e) {
       _log.warning('Could not start $description', e);
       // Back to what the player does. Not if a later start is still fetching.
-      if (request == _queueRequests && _showsFetch) {
-        _showsFetch = false;
-        notifyListeners();
+      if (identical(start, _pendingStart)) {
+        _pendingStart = null;
+        if (_showsFetch) {
+          _showsFetch = false;
+          notifyListeners();
+        }
       }
       rethrow;
     }
-    // Another album or random was started meanwhile
-    if (request != _queueRequests) return;
+    // Another album or random was started meanwhile, or logged out
+    if (_disposed || !identical(start, _pendingStart)) return;
+    _pendingStart = null;
 
     _log.info('Playing $description: ${songs.length} songs');
     _worker.setPlaylist(List.of(songs));
     _stateKeeper.startedFrom(source, sourceId);
-    await _startPlaylist(description);
+    await _startPlaylist(description, play: start.play, stop: start.stop);
+    // A track that starts saves the queue, one that doesn't wouldn't
+    if (!start.play && !_disposed) unawaited(_stateKeeper.save());
   }
 
   Future<void> playSong(Song song) async {
     // An album or random still being fetched doesn't replace this one
-    ++_queueRequests;
+    _pendingStart = null;
     _worker.setPlaylist([song]);
     _stateKeeper.startedFrom(QueueSource.song, song.id);
     await _startPlaylist('song');
   }
 
   /// Plays the new playlist from its start. Completes once it plays (or a
-  /// later request took over); throws if it can't be played.
-  Future<void> _startPlaylist(String description) async {
-    await _requestMove(
+  /// later request took over); throws if it can't be played. Without [play]
+  /// it's loaded paused. With [stop], stop() is called as its load begins:
+  /// it isn't loaded, and play() loads it.
+  Future<void> _startPlaylist(
+    String description, {
+    bool play = true,
+    bool stop = false,
+  }) async {
+    final move = _requestMove(
       0,
-      play: true,
+      play: play,
       onFailure: OnFailure.throwToCaller,
       description: description,
     );
+    // All of stop(), not just the move's mark: something since the press (a
+    // skip reaching its target) may have loaded the player again
+    await Future.wait([move, if (stop) this.stop()]);
   }
 
   /// Stops after [error] kept the current track from playing. With [report],
@@ -792,6 +808,7 @@ class AudioPlayerService extends ChangeNotifier {
     _log.fine(
       'Play requested - currentSong: ${_currentSong?.title}, state: $_playbackState',
     );
+    _pendingStart?.resume();
     if (_playlist.isEmpty) return;
 
     if (_worker.hasMove) {
@@ -823,6 +840,7 @@ class AudioPlayerService extends ChangeNotifier {
   /// Pauses, also while a track loads or buffers: a load or skip in progress
   /// then doesn't start playback.
   Future<void> pause() async {
+    _pendingStart?.play = false;
     _networkResume.clear();
     if (_worker.hasMove && _worker.playPending) {
       _worker.playPending = false;
@@ -840,6 +858,9 @@ class AudioPlayerService extends ChangeNotifier {
   /// after the stop, while the move hasn't noticed it yet, loads and starts
   /// its target. See PlayerWorker._stopEnds().
   Future<void> stop() async {
+    _pendingStart
+      ?..play = false
+      ..stop = true;
     _networkResume.clear();
     _worker.stopRequested();
     _pendingResumePosition = Duration.zero;
@@ -892,6 +913,8 @@ class AudioPlayerService extends ChangeNotifier {
       _log.fine('[$source] Skip ignored');
       return;
     }
+    // A skip plays, so a queue being fetched does too
+    _pendingStart?.resume();
     if (skipFrom != null) {
       _log.fine('[$source] Skip in progress, continuing to index $target');
       _worker.redirectSkip(target);
@@ -1119,6 +1142,19 @@ class AudioPlayerService extends ChangeNotifier {
     });
     _position.dispose();
     super.dispose();
+  }
+}
+
+/// A new queue whose songs are being fetched: what pause() and stop() said
+/// meanwhile holds for it, see AudioPlayerService._startQueue()
+class _PendingStart {
+  bool play = true;
+  bool stop = false;
+
+  /// Play, or a skip: the new queue plays after all
+  void resume() {
+    play = true;
+    stop = false;
   }
 }
 
