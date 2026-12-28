@@ -11,6 +11,8 @@ each release. A release with nothing a user would notice says so.
 
 ## Unreleased
 
+## 1.3.23 - 2026-12-28
+
 - Fixed: pausing or stopping while an album or Random was still being fetched didn't hold, so the music started anyway, also after the sleep timer had run out.
 - Fixed: in search, going back just as a song or album started could close the whole screen, and a screen opened meanwhile was closed instead of the search.
 - Fixed: after the phone's clock was set back, the album and artist lists could stay as they were until the clock caught up.
