@@ -542,17 +542,19 @@ class AppState extends ChangeNotifier {
     if (_syncDue) unawaited(_backgroundSync());
   }
 
+  /// Not [_syncStatusResetTimer]: hiding the app would leave the last sync's
+  /// success mark up until the next sync.
   void _stopBackgroundSync() {
     _syncTimer?.cancel();
     _syncTimer = null;
-    _syncStatusResetTimer?.cancel();
-    _syncStatusResetTimer = null;
   }
 
   /// Releases the services of the current login. Disposing the player ends
   /// its media session, which removes the notification.
   void _disposeServices() {
     _stopBackgroundSync();
+    _syncStatusResetTimer?.cancel();
+    _syncStatusResetTimer = null;
     _audioPlayerService?.dispose();
     _audioPlayerService = null;
     // Already disposed by the player; kept to clear it on logout

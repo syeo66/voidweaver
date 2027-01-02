@@ -22,6 +22,7 @@ subsoxy answers `getRandomSongs` with weighted picks based on your listening his
 ## Features
 
 - Browse albums and artists, search, and play albums or random songs
+- Tap a cover in the queue to jump to that track
 - A "Random" shortcut on the app icon (long-press it) starts random songs in one step
 - A home screen widget with the playing track, its controls and a Random button
 - ReplayGain normalization (track or album mode, preamp, clipping prevention, fallback gain), see [docs/REPLAYGAIN.md](docs/REPLAYGAIN.md)

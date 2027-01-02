@@ -732,6 +732,38 @@ void main() {
         expect(fetches, 1);
       });
 
+      test(
+        'renews an entry in memory without reading the persisted one',
+        () async {
+          final directory = await Directory.systemTemp.createTemp('api_cache');
+          addTearDown(() => directory.delete(recursive: true));
+          var now = DateTime(2026);
+          final cache = ApiCache.forTesting(
+            directory: directory,
+            clock: () => now,
+          );
+          Future<String> get() => cache.getOrFetch<String>(
+            'endpoint',
+            null,
+            () async => 'data',
+            usePersistentCache: true,
+            version: () async => 'v1',
+          );
+          await get();
+          final file = directory
+              .listSync(recursive: true)
+              .whereType<File>()
+              .single;
+          // A read would find this and delete it
+          file.writeAsStringSync('unreadable');
+          now = now.add(const Duration(hours: 1));
+
+          expect(await get(), 'data');
+          await pumpEventQueue();
+          expect(file.readAsStringSync(), 'unreadable');
+        },
+      );
+
       test('fetches again once the version changes', () async {
         await get();
         serverVersion = 'v2';

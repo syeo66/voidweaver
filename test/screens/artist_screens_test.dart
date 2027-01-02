@@ -56,6 +56,18 @@ void main() {
   }
 
   group('ArtistScreen', () {
+    testWidgets('shows a whole emoji as the initial of a name', (tester) async {
+      when(mockApi.getArtists()).thenAnswer(
+        (_) async => CacheResult([Artist(id: 'e', name: '🎵 Band')]),
+      );
+
+      await tester.pumpWidget(app(const ArtistScreen(), api: mockApi));
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('🎵'), findsOneWidget);
+    });
+
     testWidgets('lists the artists and shows the albums of a tapped one', (
       tester,
     ) async {

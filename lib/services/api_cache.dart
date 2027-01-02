@@ -225,9 +225,10 @@ class ApiCache {
       return CacheResult(memoryCached.data as T);
     }
 
-    // Check persistent cache if enabled
+    // Check persistent cache if enabled. Not with an entry in memory, which is
+    // at least as new: reading a large library again only costs time.
     CacheEntry<T>? persistentCached;
-    if (usePersistentCache) {
+    if (usePersistentCache && memoryCached == null) {
       persistentCached = await _getPersistentCache<T>(key, fromJson);
       if (!forceRefresh &&
           persistentCached != null &&

@@ -139,6 +139,8 @@ class _Stats {
   int quietRestoreFailures = 0;
   int passwordChanges = 0;
   int songStarts = 0;
+  // Taps on a cover of the queue
+  int jumps = 0;
   // Fetches of an album's songs that failed, and of those the ones that
   // overlapped another start and were the last one
   int failedFetches = 0;
@@ -632,10 +634,22 @@ class _Run {
     return null;
   }
 
-  /// A Next or Previous, as the service takes it (see _skip()): the range
+  /// A Next or Previous, see [_onSkipTo]
+  void _onSkip({required bool next}) {
+    final index = service.currentIndex;
+    if (next) {
+      _onSkipTo(index + 1);
+    } else {
+      _onSkipTo(
+        service.currentPosition > _restartThreshold ? index : max(index - 1, 0),
+      );
+    }
+  }
+
+  /// A skip to [target], as the service takes it (see _skip()): the range
   /// first, then the debounce, then a skip in progress takes the press as a
   /// new target, otherwise it's a new skip, which plays.
-  void _onSkip({required bool next}) {
+  void _onSkipTo(int target) {
     if (service.isSkipOperationInProgress) {
       // Moves the target, if it's in range (the model doesn't know the
       // target). Plays unless a pause during the skip holds: the intent
@@ -646,15 +660,6 @@ class _Run {
         rewound = null;
       }
       return;
-    }
-    final index = service.currentIndex;
-    final int target;
-    if (next) {
-      target = index + 1;
-    } else {
-      target = service.currentPosition > _restartThreshold
-          ? index
-          : max(index - 1, 0);
     }
     if (target >= service.playlist.length) return;
     final passes = _passesDebounce();
@@ -800,6 +805,20 @@ class _Run {
       case SystemCommandType.seek:
         _press('seekTo($position)', () => service.seekTo(position!));
     }
+  }
+
+  /// A tap on a cover of the queue: a Play on the current track (or the one a
+  /// skip goes to), otherwise a skip there
+  void _tapCover() {
+    if (service.playlist.isEmpty) return;
+    final index = random.nextInt(service.playlist.length);
+    stats.jumps++;
+    if (index == (service.skipTargetIndex ?? service.currentIndex)) {
+      _onPress(SystemCommandType.play);
+    } else {
+      _onSkipTo(index);
+    }
+    _press('jumpTo($index)', () => service.jumpTo(index));
   }
 
   Album _newAlbum() {
@@ -1016,7 +1035,7 @@ class _Run {
     } else if (roll < 98) {
       _networkAvailable();
     } else if (roll < 100) {
-      // Nothing
+      _tapCover();
     } else if (roll < 120) {
       await _startFetchedAlbum();
     } else {
@@ -1236,7 +1255,8 @@ void main() {
         '${stats.restores} restores (${stats.quietRestoreFailures} failed '
         'quietly), ${stats.passwordChanges} password changes '
         '(${stats.staleFailures} item loads failed only for an outdated URL), '
-        '${stats.songStarts} single songs, ${stats.failedFetches} failed '
+        '${stats.songStarts} single songs, ${stats.jumps} cover taps, '
+        '${stats.failedFetches} failed '
         'album fetches (${stats.overlappingFailedFetches} of them the last of '
         'several), ${stats.networkEvents} network '
         'events (${stats.networkResumes} resumed)';
@@ -1267,6 +1287,7 @@ void main() {
         reason: summary,
       );
       expect(stats.songStarts, greaterThan(stats.runs ~/ 2), reason: summary);
+      expect(stats.jumps, greaterThan(stats.runs ~/ 5), reason: summary);
       expect(
         stats.overlappingFailedFetches,
         greaterThan(stats.runs ~/ 100),

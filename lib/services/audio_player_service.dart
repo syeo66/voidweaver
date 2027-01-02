@@ -215,6 +215,11 @@ class AudioPlayerService extends ChangeNotifier {
   @visibleForTesting
   bool get isSkipOperationInProgress => _skipping;
 
+  /// The index later presses count from while a skip is in progress, see
+  /// _skip(). Null otherwise.
+  @visibleForTesting
+  int? get skipTargetIndex => _worker.skipTarget;
+
   /// What the app shows: what the player does, or loading while the songs of
   /// a new queue are fetched
   PlaybackState get playbackState =>
@@ -895,6 +900,15 @@ class AudioPlayerService extends ChangeNotifier {
     final restart = !_skipping && _currentPosition > _restartThreshold;
     return restart ? from : max(from - 1, 0);
   });
+
+  /// Plays the track at [index] of the queue, e.g. for a tap on its cover: a
+  /// skip straight there (see [_skip]), so the tracks in between are neither
+  /// announced nor taken for skipped. On the current track, or the one a skip
+  /// is going to, it's a [play]: a paused one goes on where it was.
+  Future<void> jumpTo(int index) {
+    if (index == (_worker.skipTarget ?? _currentIndex)) return play();
+    return _skip('jump', (_) => index);
+  }
 
   /// Skips to the index [targetFrom] returns for the current one or, while a
   /// skip is in progress, for its target. A press during a skip doesn't start

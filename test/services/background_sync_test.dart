@@ -130,6 +130,22 @@ void main() {
       expect(appState.lastSyncTime, now);
     });
 
+    test(
+      'the success mark clears although the app was hidden meanwhile',
+      () async {
+        now = now.add(const Duration(minutes: 20));
+        showAgain();
+        await syncFinished();
+        expect(appState.syncStatus, SyncStatus.success);
+
+        showAgain();
+        await pumpUntil(
+          () => appState.syncStatus == SyncStatus.idle,
+          reason: 'the success mark to clear',
+        );
+      },
+    );
+
     test('"Recently added" is checked again after 5 minutes', () async {
       await appState.setAlbumListType(AlbumListType.newest);
       expect(appState.albumError, isNull);

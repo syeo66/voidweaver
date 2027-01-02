@@ -11,6 +11,10 @@ each release. A release with nothing a user would notice says so.
 
 ## Unreleased
 
+- New: tap a cover in the queue on Now Playing to play that track. The tracks you jump over aren't counted as skipped. Screen readers name the covers.
+- Fixed: leaving the app right after a sync could keep the green checkmark up until the next sync.
+- Fixed: an artist without a cover whose name starts with an emoji showed an error in the artist list instead of the initial.
+
 ## 1.3.23 - 2026-12-28
 
 - Fixed: pausing or stopping while an album or Random was still being fetched didn't hold, so the music started anyway, also after the sleep timer had run out.

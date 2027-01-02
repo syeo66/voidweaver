@@ -824,6 +824,89 @@ void main() {
     });
   });
 
+  group('jumpTo()', () {
+    test(
+      'plays a track further on, without announcing those between',
+      () async {
+        await service.playAlbum(album(4));
+        afterSkipDebounce();
+
+        await service.jumpTo(2);
+        await scrobblesSent();
+
+        expect(service.currentSong?.id, 's3');
+        expect(player.currentIndex, 2);
+        expect(player.playing, isTrue);
+        verifyNever(
+          mockApi.scrobbleNowPlaying('s2', startedAt: anyNamed('startedAt')),
+        );
+        verify(
+          mockApi.scrobbleNowPlaying('s3', startedAt: anyNamed('startedAt')),
+        ).called(1);
+      },
+    );
+
+    test('goes back several tracks', () async {
+      await service.playAlbum(album(4));
+      afterSkipDebounce();
+      await service.jumpTo(3);
+      afterSkipDebounce();
+
+      await service.jumpTo(0);
+
+      expect(service.currentIndex, 0);
+      expect(player.currentIndex, 0);
+    });
+
+    test('plays a paused current track on from where it was', () async {
+      await service.playAlbum(album(2));
+      await service.seekTo(const Duration(seconds: 30));
+      await service.pause();
+
+      await service.jumpTo(0);
+      await settle();
+
+      expect(player.playing, isTrue);
+      expect(player.position, const Duration(seconds: 30));
+    });
+
+    test('during a slow skip moves on to the tapped track', () async {
+      await service.playAlbum(album(4));
+      player.seekGate = Completer();
+
+      final skipping = service.next();
+      afterSkipDebounce();
+      unawaited(service.jumpTo(3));
+      player.seekGate!.complete();
+      await skipping;
+
+      expect(service.currentIndex, 3);
+      expect(player.currentIndex, 3);
+    });
+
+    test('loads the queue at the track after a stop', () async {
+      await service.playAlbum(album(3));
+      await service.stop();
+      afterSkipDebounce();
+
+      await service.jumpTo(2);
+
+      expect(player.currentIndex, 2);
+      expect(player.playing, isTrue);
+    });
+
+    test('does nothing outside the queue', () async {
+      await service.playAlbum(album(2));
+      afterSkipDebounce();
+
+      await service.jumpTo(2);
+      await service.jumpTo(-1);
+
+      expect(service.currentIndex, 0);
+      expect(player.currentIndex, 0);
+    });
+  });
+
   group('song completion', () {
     test('advances to the next track', () async {
       await service.playAlbum(album(3));

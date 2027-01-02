@@ -184,6 +184,19 @@ void main() {
       () => player.playbackState == PlaybackState.playing,
       'playback to continue',
     );
+
+    // A tap on a cover of the queue plays that track
+    await tester.tap(find.text('Now Playing'));
+    await tester.pump(const Duration(seconds: 1));
+    final tapped = player.playlist[3];
+    await tester.tap(find.byKey(const ValueKey('playlist-item-3')));
+    await _pumpUntil(
+      tester,
+      () =>
+          player.currentSong?.id == tapped.id &&
+          player.playbackState == PlaybackState.playing,
+      'the tapped track to play',
+    );
   });
 
   testWidgets('reports a song the server answers with an error at once', (

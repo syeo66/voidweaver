@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
@@ -7,8 +8,8 @@ import '../services/image_cache_manager.dart';
 import '../services/subsonic_api.dart';
 
 /// The queue as a horizontal strip of covers, scrolled to the current track
-/// when it changes and on [scrollToCurrentTrackRequest]. [isCompact] shows
-/// covers only, for landscape.
+/// when it changes and on [scrollToCurrentTrackRequest]. A tap on a cover
+/// plays its track. [isCompact] shows covers only, for landscape.
 class PlaylistStrip extends StatefulWidget {
   final AudioPlayerService playerService;
   final SubsonicApi api;
@@ -113,6 +114,18 @@ class _PlaylistStripState extends State<PlaylistStrip> {
     );
   }
 
+  Widget _buildItem(int index) {
+    return _PlaylistItem(
+      key: ValueKey('playlist-item-$index'),
+      song: _currentPlaylist[index],
+      number: index + 1,
+      isCurrentSong: index == _currentIndex,
+      api: widget.api,
+      isCompact: widget.isCompact,
+      onTap: () => unawaited(widget.playerService.jumpTo(index)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_currentPlaylist.isEmpty) return const SizedBox.shrink();
@@ -130,10 +143,17 @@ class _PlaylistStripState extends State<PlaylistStrip> {
           if (height < _PlaylistItem.compactHeight) {
             return const SizedBox.shrink();
           }
+          final showsLabel =
+              height >= _PlaylistItem.compactHeight + labelHeight;
+          // Taller than the covers where there's room, as a tap target
+          final rowHeight = min(
+            _PlaylistItem.compactTapHeight,
+            showsLabel ? height - labelHeight : height,
+          );
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (height >= _PlaylistItem.compactHeight + labelHeight) ...[
+              if (showsLabel) ...[
                 Text(
                   'Playlist: ${_currentIndex + 1} of ${_currentPlaylist.length}',
                   style: TextStyle(
@@ -144,23 +164,12 @@ class _PlaylistStripState extends State<PlaylistStrip> {
                 const SizedBox(height: 4),
               ],
               SizedBox(
-                height: _PlaylistItem.compactHeight,
+                height: rowHeight,
                 child: ListView.builder(
                   controller: _scrollController,
                   scrollDirection: Axis.horizontal,
                   itemCount: _currentPlaylist.length,
-                  itemBuilder: (context, index) {
-                    final song = _currentPlaylist[index];
-                    final isCurrentSong = index == _currentIndex;
-
-                    return _PlaylistItem(
-                      key: ValueKey('playlist-item-$index'),
-                      song: song,
-                      isCurrentSong: isCurrentSong,
-                      api: widget.api,
-                      isCompact: true,
-                    );
-                  },
+                  itemBuilder: (context, index) => _buildItem(index),
                 ),
               ),
             ],
@@ -186,18 +195,7 @@ class _PlaylistStripState extends State<PlaylistStrip> {
             controller: _scrollController,
             scrollDirection: Axis.horizontal,
             itemCount: _currentPlaylist.length,
-            itemBuilder: (context, index) {
-              final song = _currentPlaylist[index];
-              final isCurrentSong = index == _currentIndex;
-
-              return _PlaylistItem(
-                key: ValueKey('playlist-item-$index'),
-                song: song,
-                isCurrentSong: isCurrentSong,
-                api: widget.api,
-                isCompact: false,
-              );
-            },
+            itemBuilder: (context, index) => _buildItem(index),
           ),
         ),
       ],
@@ -209,12 +207,19 @@ class _PlaylistItem extends StatelessWidget {
   /// Height of a compact item: just its cover
   static const compactHeight = 40.0;
 
+  /// Height of a compact item where there's room: the smallest tap target
+  static const compactTapHeight = 48.0;
+
   /// Height of a full item: its cover and two lines of title, which grow with
   /// the text size
   static double fullHeight(TextScaler textScaler) =>
       max(100, 64 + textScaler.scale(10) * 3);
 
   final Song song;
+
+  /// The position in the queue, from 1
+  final int number;
+  final VoidCallback onTap;
   final bool isCurrentSong;
   final SubsonicApi api;
   final bool isCompact;
@@ -222,6 +227,8 @@ class _PlaylistItem extends StatelessWidget {
   const _PlaylistItem({
     super.key,
     required this.song,
+    required this.number,
+    required this.onTap,
     required this.isCurrentSong,
     required this.api,
     this.isCompact = false,
@@ -234,10 +241,13 @@ class _PlaylistItem extends StatelessWidget {
     final fontSize = isCompact ? 8.0 : 10.0;
     final iconSize = isCompact ? 16.0 : 24.0;
 
-    return Container(
+    final item = Container(
       width: containerWidth,
       margin: const EdgeInsets.symmetric(horizontal: 4),
       child: Column(
+        mainAxisAlignment: isCompact
+            ? MainAxisAlignment.center
+            : MainAxisAlignment.start,
         children: [
           Container(
             width: itemSize,
@@ -336,6 +346,16 @@ class _PlaylistItem extends StatelessWidget {
           ],
         ],
       ),
+    );
+
+    // One node for screen readers, named also where there's no title to see
+    return Semantics(
+      button: true,
+      selected: isCurrentSong,
+      label: 'Track $number: ${song.title} by ${song.artist}',
+      onTap: onTap,
+      excludeSemantics: true,
+      child: InkWell(onTap: onTap, child: item),
     );
   }
 }

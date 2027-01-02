@@ -18,6 +18,7 @@ Not in SharedPreferences: on Android that's a single XML file, loaded whole at s
 | `search` | 5 min | no (each query would leave an entry behind) |
 
 - **Keys** are the endpoint plus sorted query parameters, e.g. `getAlbumList2?size=500&type=newest`. Each order of the album list is one entry. Recently added holds every page (`getAlbumList2` returns at most 500 albums per request, so `getAlbumList` follows `offset` until a page comes back short); recently played holds only the first page, the last 500 albums played.
+- **Memory first**: the persisted entry is only read when there's none in memory, which is at least as new. So renewing a large library's entry (see below) doesn't parse its file again.
 - **Deduplication**: concurrent identical calls share one request.
 - **Clock set back**: an entry records when it was stored, and one stored later than the current time counts as expired: the phone's clock was set back, and the entry would stay fresh until it caught up. The background sync is due then too.
 - **Offline fallback**: if a fetch fails, the expired entry is returned instead of the error. Expired entries are replaced but never deleted, so the last known library stays browsable offline.

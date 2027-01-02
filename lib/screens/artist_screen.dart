@@ -199,7 +199,10 @@ class _ArtistScreenState extends State<ArtistScreen> {
     return CircleAvatar(
       backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
       child: Text(
-        artist.name.isNotEmpty ? artist.name[0].toUpperCase() : '?',
+        // The first character as it's read, not half of an emoji
+        artist.name.isNotEmpty
+            ? artist.name.characters.first.toUpperCase()
+            : '?',
         style: TextStyle(
           color: Theme.of(context).colorScheme.onSurfaceVariant,
           fontWeight: FontWeight.bold,
